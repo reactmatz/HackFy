@@ -1,1 +1,1 @@
-{"root":["./src/App.tsx","./src/main.tsx","./src/components/Logo.tsx","./src/components/ui.tsx","./src/lib/api.ts","./src/lib/highlight.tsx","./src/lib/quizzes.ts","./src/pages/Quiz.tsx"],"version":"5.9.3"}
+{"root":["./src/App.tsx","./src/main.tsx","./src/components/Logo.tsx","./src/components/ui.tsx","./src/lib/api.ts","./src/lib/highlight.tsx","./src/lib/quizzes.ts","./src/lib/store.ts","./src/pages/Bookmarks.tsx","./src/pages/Notes.tsx","./src/pages/Quiz.tsx","./src/pages/Roadmap.tsx"],"version":"5.9.3"}
