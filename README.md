@@ -68,6 +68,5 @@ Stack: React 19, Vite 7, TypeScript, Tailwind CSS v4.
 ## Deploy
 
 The build is fully static (`base: "./"` in `vite.config.ts`), so `dist/` can be served from
-anywhere — GitHub Pages, Netlify, or any static host. A GitHub Actions workflow that
-publishes to Pages on every push to `main` is included in
-[`.github/workflows/pages.yml`](.github/workflows/pages.yml).
+any static host — Vercel, Netlify, or similar. On Vercel, import the repo and it builds with
+`npm run build` / output `dist` automatically.
