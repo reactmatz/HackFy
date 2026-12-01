@@ -1,8 +1,10 @@
 // Local stores for the Roadmap, Bookmarks and Notes tabs. Everything lives in the browser's
 // localStorage, same as the quiz data — no backend. Each store is a small typed wrapper around a key.
 
-export type RoadmapItem = { id: string; text: string; done: boolean };
-export type Roadmap = { id: string; title: string; description: string; items: RoadmapItem[]; createdAt: string };
+// A roadmap is readable content split into modules. Each module has a title, a Markdown body
+// you read, and its own done flag — ticking a module is what advances the progress bar.
+export type Module = { id: string; title: string; body: string; done: boolean };
+export type Roadmap = { id: string; title: string; description: string; modules: Module[]; createdAt: string };
 
 export type Bookmark = {
   id: string;
@@ -43,10 +45,78 @@ function write(key: string, value: unknown) {
 }
 
 // --------------------------------------------------------------- roadmaps
+/** Accept old roadmaps (flat `items`) saved before modules existed. */
+function migrateRoadmap(r: Roadmap & { items?: { id?: string; text?: string; done?: boolean }[] }): Roadmap {
+  if (Array.isArray(r.modules)) return r;
+  const modules: Module[] = Array.isArray(r.items)
+    ? r.items.map((it) => ({ id: it.id || uid(), title: (it.text || "").trim(), body: "", done: !!it.done }))
+    : [];
+  return { id: r.id, title: r.title, description: r.description || "", modules, createdAt: r.createdAt };
+}
+
 export const roadmaps = {
-  all: (): Roadmap[] => read<Roadmap[]>(K.roadmaps, []).sort((a, b) => b.createdAt.localeCompare(a.createdAt)),
+  all: (): Roadmap[] =>
+    read<Roadmap[]>(K.roadmaps, []).map(migrateRoadmap).sort((a, b) => b.createdAt.localeCompare(a.createdAt)),
   save: (list: Roadmap[]) => write(K.roadmaps, list),
 };
+
+/**
+ * Turn a Markdown roadmap (e.g. one written with Claude) into modules. The document's `#` title
+ * becomes the roadmap title; each `##` section becomes a module whose body is the text under it.
+ * If the doc only uses `#` headings, those become the modules instead.
+ */
+export function parseMarkdownRoadmap(md: string): { title: string; description: string; modules: Module[] } {
+  const text = md.replace(/\r\n/g, "\n").replace(/\t/g, "  ").trim();
+  const lines = text.split("\n");
+  const hasH2 = lines.some((l) => /^##\s+\S/.test(l));
+  const headRe = hasH2 ? /^##\s+(.+?)\s*#*\s*$/ : /^#\s+(.+?)\s*#*\s*$/;
+
+  const pre: string[] = [];
+  const segs: { title: string; body: string[] }[] = [];
+  let cur: { title: string; body: string[] } | null = null;
+  for (const line of lines) {
+    const m = headRe.exec(line);
+    if (m) {
+      cur = { title: m[1].trim(), body: [] };
+      segs.push(cur);
+    } else if (cur) cur.body.push(line);
+    else pre.push(line);
+  }
+
+  let title = "";
+  let descLines: string[];
+  const h1i = pre.findIndex((l) => /^#\s+\S/.test(l));
+  if (h1i >= 0) {
+    title = pre[h1i].replace(/^#\s+/, "").replace(/\s*#*\s*$/, "").trim();
+    descLines = pre.filter((_, i) => i !== h1i);
+  } else descLines = pre.slice();
+
+  // `#`-only docs: the first section is really the title + intro, not a module.
+  if (!hasH2 && !title && segs.length) {
+    const first = segs.shift()!;
+    title = first.title;
+    descLines = first.body;
+  }
+  if (!title) title = "Imported roadmap";
+
+  const description = stripByline(descLines).join("\n").trim();
+  let modules: Module[] = segs.map((s) => ({ id: uid(), title: s.title, body: s.body.join("\n").trim(), done: false }));
+
+  // No headings at all → keep the text as one readable module so the import isn't empty.
+  if (modules.length === 0) {
+    const body = stripByline(lines.filter((l) => !/^#\s+/.test(l))).join("\n").trim();
+    if (body) modules = [{ id: uid(), title: "Overview", body, done: false }];
+  }
+  return { title, description, modules };
+}
+
+/** Drop a leading byline line like "2026-11-30 · Author" that doc exports add under the title. */
+function stripByline(lines: string[]): string[] {
+  const out = lines.slice();
+  while (out.length && !out[0].trim()) out.shift();
+  if (out.length && /·/.test(out[0]) && out[0].length < 80 && /\d{4}|@|\bby\b/i.test(out[0])) out.shift();
+  return out;
+}
 
 // --------------------------------------------------------------- bookmarks
 export const bookmarks = {
@@ -60,9 +130,9 @@ export const notes = {
   save: (list: Note[]) => write(K.notes, list),
 };
 
-/** Progress of a roadmap, 0..1. Empty roadmap counts as 0. */
+/** Progress of a roadmap, 0..1 — the share of its modules marked done. */
 export const progressOf = (r: Roadmap): number =>
-  r.items.length ? r.items.filter((i) => i.done).length / r.items.length : 0;
+  r.modules.length ? r.modules.filter((m) => m.done).length / r.modules.length : 0;
 
 /**
  * Fetch a link's title + preview text client-side via Microlink's free metadata API
