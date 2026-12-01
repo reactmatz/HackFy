@@ -1,0 +1,247 @@
+{
+  "title": "Bug Bounty Roadmap",
+  "description": "Questions drawn from your bug bounty roadmap — foundations, access control & business logic, core vuln classes, recon, and reporting.",
+  "tags": ["bug-bounty", "web-security", "appsec"],
+  "cards": [
+    {
+      "type": "flip",
+      "topic": "Foundations",
+      "front": "Why is \"the browser is a suggestion, not a boundary\" the core hunting mindset?",
+      "back": "Any control enforced only on the client (hidden fields, disabled buttons, client-side validation) can be bypassed by sending the request directly through a proxy. Real security must be enforced server-side.",
+      "explanation": "This is why Caido (intercept + replay) is the center of the workflow."
+    },
+    {
+      "type": "choice",
+      "topic": "Foundations",
+      "front": "What does TLS (HTTPS) actually protect against?",
+      "options": [
+        "An authenticated user attacking the application's logic",
+        "Eavesdropping and tampering of traffic in transit",
+        "IDOR and broken access control",
+        "SQL injection in backend queries"
+      ],
+      "answer": 1,
+      "explanation": "TLS secures data in transit. It does nothing to stop a logged-in user from abusing the app itself."
+    },
+    {
+      "type": "flip",
+      "topic": "Foundations",
+      "front": "Which three parts make up a JWT, and where does a weak-secret or `alg:none` bug live?",
+      "back": "Header, payload, signature (three Base64url parts split by dots). If the signature uses a weak/guessable secret or the server accepts `alg:none`, you can forge a token and change the payload (e.g. your user id or role).",
+      "explanation": "Always test what happens when you tamper with the payload and re-sign — or strip the signature."
+    },
+    {
+      "type": "choice",
+      "topic": "Foundations",
+      "front": "A misconfigured `Access-Control-Allow-Origin` that reflects any origin plus `Allow-Credentials: true` leads to what?",
+      "options": [
+        "A CORS misconfiguration that lets a malicious site read authenticated responses",
+        "An open redirect",
+        "Server-side request forgery",
+        "Nothing — CORS only affects the browser's own site"
+      ],
+      "answer": 0,
+      "explanation": "Reflecting the Origin while allowing credentials lets any site make authenticated cross-origin reads."
+    },
+    {
+      "type": "flip",
+      "topic": "Access control",
+      "front": "What is an IDOR, in one sentence?",
+      "back": "The app trusts an identifier you control (in a URL, body, header or cookie) and serves or modifies another user's object without checking that you own it.",
+      "explanation": "Insecure Direct Object Reference — the bread-and-butter beginner bug."
+    },
+    {
+      "type": "flip",
+      "topic": "Access control",
+      "front": "Describe the two-account method for finding an IDOR with Caido.",
+      "back": "Log in as two users in two sessions. Do an action as user A, then replay that exact request in user B's session (swap the session cookie/token, keep A's object IDs). If it succeeds, you've accessed A's data as B — that's an IDOR.",
+      "explanation": "Caido's match-and-replace automates the session swap."
+    },
+    {
+      "type": "choice",
+      "topic": "Access control",
+      "front": "A normal user calls an admin-only API endpoint directly and it works, even though the UI hides the button. What is this?",
+      "options": [
+        "Broken function-level access control",
+        "Cross-site scripting",
+        "A business-logic race condition",
+        "Open redirect"
+      ],
+      "answer": 0,
+      "explanation": "Hiding a button in the UI is not authorization. The server must enforce the role on the endpoint."
+    },
+    {
+      "type": "choice",
+      "topic": "Access control",
+      "front": "What distinguishes horizontal from vertical privilege escalation?",
+      "options": [
+        "Horizontal = same role, another user's data; vertical = gaining a higher role",
+        "Horizontal = higher role; vertical = same-role data access",
+        "They are two names for the same thing",
+        "Horizontal is client-side, vertical is server-side"
+      ],
+      "answer": 0,
+      "explanation": "Horizontal: user A reads/edits user B. Vertical: user becomes admin."
+    },
+    {
+      "type": "flip",
+      "topic": "Access control",
+      "front": "What is mass assignment, and why does your C# .NET background help spot it?",
+      "back": "Adding an extra field like \"role\":\"admin\" or \"isVerified\":true to a request body that the server blindly binds to its model object. You know model binding over-posts when properties aren't explicitly allow-listed.",
+      "explanation": "Also called over-posting / auto-binding abuse."
+    },
+    {
+      "type": "choice",
+      "topic": "Business logic",
+      "front": "Firing the same 'redeem voucher' request many times in parallel so it's processed twice before the balance updates is which flaw?",
+      "options": [
+        "A race condition",
+        "A reflected XSS",
+        "An XXE",
+        "A path traversal"
+      ],
+      "answer": 0,
+      "explanation": "Race conditions exploit the window between a check and the update; classic for vouchers, withdrawals and limits."
+    },
+    {
+      "type": "flip",
+      "topic": "Business logic",
+      "front": "Give two examples of business-logic flaws that need no injection payload at all.",
+      "back": "Negative or huge quantities / price tampering, applying a coupon N times, or skipping a step of a checkout/KYC flow by calling a later step directly (workflow bypass).",
+      "explanation": "The app does exactly what it was told — just not what was intended."
+    },
+    {
+      "type": "choice",
+      "topic": "Core vulns",
+      "front": "Which XSS type executes without the payload ever touching the server, living entirely in client-side JavaScript?",
+      "options": [
+        "DOM-based XSS",
+        "Stored XSS",
+        "Reflected XSS",
+        "Blind XSS"
+      ],
+      "answer": 0,
+      "explanation": "DOM XSS happens when client JS writes attacker-controlled data into a sink like innerHTML."
+    },
+    {
+      "type": "choice",
+      "topic": "Core vulns",
+      "front": "An app fetches a URL you supply (a webhook or image-import field) and you point it at internal infrastructure. What is this?",
+      "options": [
+        "SSRF (Server-Side Request Forgery)",
+        "CSRF",
+        "SSTI",
+        "Open redirect"
+      ],
+      "answer": 0,
+      "explanation": "SSRF makes the server issue requests you choose — often reaching cloud metadata or internal services."
+    },
+    {
+      "type": "flip",
+      "topic": "Core vulns",
+      "front": "What is the difference between CSRF and SSRF?",
+      "back": "CSRF tricks the victim's browser into sending a state-changing request using their session. SSRF tricks the server into fetching a URL the attacker chooses. One abuses the client's trust, the other the server's.",
+      "explanation": "Similar acronyms, opposite directions."
+    },
+    {
+      "type": "choice",
+      "topic": "Core vulns",
+      "front": "A `?next=` or `?returnUrl=` parameter sends the victim to an attacker domain after login. What is it?",
+      "options": [
+        "Open redirect",
+        "Path traversal",
+        "Command injection",
+        "Mass assignment"
+      ],
+      "answer": 0,
+      "explanation": "Low severity alone, but a strong link in OAuth/SSO chains and phishing."
+    },
+    {
+      "type": "flip",
+      "topic": "Core vulns",
+      "front": "Name three places SSTI (server-side template injection) tends to hide.",
+      "back": "Email templates, rendered user names/profile fields, and report or document builders — anywhere user input is passed into a template engine that evaluates it.",
+      "explanation": "Test with simple math like {{7*7}} and see if it renders 49."
+    },
+    {
+      "type": "choice",
+      "topic": "Core vulns",
+      "front": "Which OWASP Top 10 (2021) category covers IDOR and broken access control — your main focus?",
+      "options": [
+        "A01: Broken Access Control",
+        "A03: Injection",
+        "A07: Identification and Authentication Failures",
+        "A05: Security Misconfiguration"
+      ],
+      "answer": 0,
+      "explanation": "Broken Access Control moved to #1 in the 2021 list — the most common serious issue."
+    },
+    {
+      "type": "flip",
+      "topic": "Recon",
+      "front": "Why read the front-end JavaScript bundles during recon?",
+      "back": "They often reveal hidden API routes, undocumented parameters, feature flags, and sometimes keys — attack surface that isn't visible by just clicking the UI.",
+      "explanation": "JS analysis is one of the richest, least-crowded recon sources."
+    },
+    {
+      "type": "choice",
+      "topic": "Recon",
+      "front": "What must you do before any recon or testing on a program?",
+      "options": [
+        "Read the scope: what's in, what's out, and which testing is allowed",
+        "Run an automated scanner across every subdomain",
+        "Report the first anomaly you see",
+        "Email the company for permission"
+      ],
+      "answer": 0,
+      "explanation": "Out-of-scope or forbidden testing gets you banned, not paid. Scope is the contract."
+    },
+    {
+      "type": "flip",
+      "topic": "Recon",
+      "front": "As a beginner, which target in a wide scope should you pick to go deep on?",
+      "back": "The least-polished app in scope — admin panels, legacy subdomains, recent acquisitions — not the flagship everyone else hammers.",
+      "explanation": "Your Orche pipeline (subfinder → httpx → naabu → nuclei) helps map and triage these."
+    },
+    {
+      "type": "choice",
+      "topic": "Reporting",
+      "front": "What single factor most determines a report's payout and validity?",
+      "options": [
+        "Impact — what an attacker can actually prove and gain",
+        "The number of endpoints you tested",
+        "How many tools you used",
+        "The length of the report"
+      ],
+      "answer": 0,
+      "explanation": "Severity follows demonstrable impact. A bug on a sensitive flow outranks the same bug on a dead page."
+    },
+    {
+      "type": "flip",
+      "topic": "Reporting",
+      "front": "List the core sections of a good vulnerability report.",
+      "back": "Title (vuln + location + impact), numbered steps to reproduce (with raw requests), impact, minimal PoC, and remediation — plus an honest CVSS score.",
+      "explanation": "The triager should understand it in 30 seconds. Never test beyond proving it."
+    },
+    {
+      "type": "choice",
+      "topic": "Reporting",
+      "front": "Early on you get several 'duplicate' and 'informative' closes. What does this mean?",
+      "options": [
+        "It's normal — keep going; reputation and signal compound",
+        "You're doing it wrong and should stop",
+        "The program is scamming you",
+        "You should test out-of-scope assets instead"
+      ],
+      "answer": 0,
+      "explanation": "Duplicates are part of the game. Build HackerOne signal; the first valid report is the hardest."
+    },
+    {
+      "type": "flip",
+      "topic": "Ethics",
+      "front": "What is the one rule that never bends in bug bounty?",
+      "back": "Authorization is everything — you only ever test assets a program explicitly lists as in-scope, and you never chain into real user data or exceed what the policy permits.",
+      "explanation": "One violation can end an account or worse. Proof-of-concept only, nothing more."
+    }
+  ]
+}
