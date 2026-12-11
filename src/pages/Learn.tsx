@@ -1,206 +1,294 @@
-import { BookOpen, Check, ChevronRight, Clock, GraduationCap, Layers, Lock, ShieldCheck, Sparkles, Terminal, X } from "lucide-react";
+import { ArrowLeft, ArrowRight, BookOpen, Check, ChevronRight, Clock, GraduationCap, Layers, List, Lock, ShieldCheck, Sparkles, Terminal, X } from "lucide-react";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { Badge, Button, Markdown, Modal, Progress, SectionLabel, type Tone } from "../components/ui";
-import { TRACKS, LOCKED_TRACK_ID, toCards, type Module, type Track } from "../content";
-import { api } from "../lib/api";
-import { stats, type DeckProgress } from "../lib/quizzes";
+import { TRACKS, LOCKED_TRACK_ID, type Track } from "../content";
 import { deckIdFor, seedLockedTrack } from "../lib/curriculum";
 import { checkFlag, dropConsoleClue, FLAG_PREFIX, isUnlocked, unlock } from "../lib/vault";
+import { getRead, isPageRead, isPartComplete, markRead, overallPercent, partPagesRead, readingFlow, type Page } from "../lib/reading";
+import { load, save } from "../lib/kv";
 
 const LEVEL_TONE: Record<Track["level"], Tone> = {
-  Foundation: "neutral",
-  Core: "violet",
-  Focus: "amber",
-  Advanced: "violet",
-  Locked: "neutral",
+  Foundation: "neutral", Core: "violet", Focus: "amber", Advanced: "violet", Locked: "neutral",
 };
+const CURSOR_KEY = "hackfy.cursor";
 
-/** Learn — the built-in HackFy curriculum. Read lessons, study them with spaced repetition,
-    and unlock the advanced web3 track by finding the flag. */
+/** Learn — the HackFy curriculum, read as documentation page by page. Flashcard review for each
+    20% part unlocks only once every page in that part has been read. The web3 part stays flag-locked. */
 export default function Learn({ onStudy }: { onStudy: (deckId: string) => void }) {
-  const [progress, setProgress] = useState<Record<string, DeckProgress>>({});
   const [unlocked, setUnlocked] = useState(isUnlocked());
-  const [reading, setReading] = useState<{ track: Track; module: Module } | null>(null);
+  const [read, setRead] = useState<Set<string>>(() => getRead());
   const [showVault, setShowVault] = useState(false);
+  const flow = useMemo(() => readingFlow(unlocked), [unlocked]);
+  const [cursor, setCursor] = useState<number>(() => load<number>(CURSOR_KEY, -1));
+  const [started, setStarted] = useState<boolean>(() => load<number>(CURSOR_KEY, -1) >= 0);
 
-  const refresh = useCallback(() => {
-    api.listQuizzes().then((r) => setProgress(r.progress)).catch(() => {});
-  }, []);
-  useEffect(refresh, [refresh]);
+  // Mark the current page as read when it is shown.
+  useEffect(() => {
+    if (cursor < 0 || !flow[cursor]) return;
+    const pg = flow[cursor];
+    if (!isPageRead(read, pg.track.id, pg.module.id)) setRead(markRead(pg.track.id, pg.module.id));
+    save(CURSOR_KEY, cursor);
+  }, [cursor, flow, read]);
 
-  const onUnlocked = async () => {
-    await seedLockedTrack();
-    setUnlocked(true);
-    setShowVault(false);
-    refresh();
+  const go = (i: number) => { setStarted(true); setCursor(Math.max(0, Math.min(flow.length - 1, i))); };
+  const openTrackStart = (track: Track) => {
+    const i = flow.findIndex((p) => p.track.id === track.id);
+    if (i >= 0) go(i);
   };
+  const onUnlocked = async () => { await seedLockedTrack(); setUnlocked(true); setShowVault(false); };
 
+  if (!started || cursor < 0) {
+    return (
+      <>
+        <Overview read={read} unlocked={unlocked} onRead={openTrackStart} onReview={(t) => onStudy(deckIdFor(t))} onLock={() => setShowVault(true)}
+          onContinue={() => go(Math.max(0, load<number>(CURSOR_KEY, 0)))} />
+        {showVault && <VaultModal onClose={() => setShowVault(false)} onUnlocked={onUnlocked} />}
+      </>
+    );
+  }
   return (
-    <div className="mx-auto flex max-w-[1180px] flex-col gap-10 px-4 py-9 md:px-10 md:py-12">
-      <Hero unlocked={unlocked} />
-      {TRACKS.map((track) => {
-        const locked = track.id === LOCKED_TRACK_ID && !unlocked;
-        return (
-          <TrackSection
-            key={track.id}
-            track={track}
-            locked={locked}
-            progress={progress[deckIdFor(track)]}
-            onRead={(module) => (locked ? setShowVault(true) : setReading({ track, module }))}
-            onStudy={() => (locked ? setShowVault(true) : onStudy(deckIdFor(track)))}
-            onLock={() => setShowVault(true)}
-          />
-        );
-      })}
-      {reading && <LessonModal track={reading.track} module={reading.module} onClose={() => setReading(null)} onStudy={() => { onStudy(deckIdFor(reading.track)); setReading(null); }} />}
+    <>
+      <Reader flow={flow} cursor={cursor} read={read} unlocked={unlocked}
+        onGo={go} onHome={() => { setStarted(false); setCursor(-1); save(CURSOR_KEY, -1); }}
+        onReview={(t) => onStudy(deckIdFor(t))} onLock={() => setShowVault(true)} />
       {showVault && <VaultModal onClose={() => setShowVault(false)} onUnlocked={onUnlocked} />}
-    </div>
+    </>
   );
 }
 
-function Hero({ unlocked }: { unlocked: boolean }) {
+// --------------------------------------------------------------- overview
+
+function Overview({ read, unlocked, onRead, onReview, onLock, onContinue }: {
+  read: Set<string>; unlocked: boolean; onRead: (t: Track) => void; onReview: (t: Track) => void; onLock: () => void; onContinue: () => void;
+}) {
   const totals = useMemo(() => {
     let modules = 0, cards = 0, minutes = 0;
     for (const t of TRACKS) for (const m of t.modules) { modules++; cards += m.cards.length; minutes += m.minutes; }
     return { modules, cards, minutes };
   }, []);
+  const pct = overallPercent(read);
+  const anyRead = read.size > 0;
+
   return (
-    <div className="chalk flex flex-col gap-4 p-6 shadow-ui md:p-8">
-      <div className="flex items-center gap-2">
-        <Terminal size={18} className="text-violet-soft" />
-        <SectionLabel>The hacker path</SectionLabel>
+    <div className="mx-auto flex max-w-[1060px] flex-col gap-8 px-4 py-9 md:px-10 md:py-12">
+      <div className="chalk flex flex-col gap-4 p-6 shadow-ui md:p-8">
+        <div className="flex items-center gap-2"><Terminal size={18} className="text-violet-soft" /><SectionLabel>The hacker path · documentation</SectionLabel></div>
+        <h1 className="max-w-[720px] text-[27px] leading-tight font-bold tracking-[-0.5px] text-chalk md:text-[31px]">
+          Read the field manual. Then prove you kept it.
+        </h1>
+        <p className="max-w-[660px] text-[14.5px] leading-relaxed text-fg2">
+          Five parts, from web fundamentals to the bugs that pay. Read each part page by page — this is your
+          study source. Finish a part and its flashcards open for active-recall review. The final part,
+          smart-contract hacking, stays locked until you capture the flag.
+        </p>
+        <div className="flex flex-wrap gap-2 pt-1">
+          <Badge tone="neutral"><Layers size={12} /> 5 parts</Badge>
+          <Badge tone="neutral"><BookOpen size={12} /> {totals.modules} pages</Badge>
+          <Badge tone="neutral"><GraduationCap size={12} /> {totals.cards} review cards</Badge>
+          <Badge tone="neutral"><Clock size={12} /> ~{Math.round(totals.minutes / 60)} h</Badge>
+          {unlocked ? <Badge tone="violet"><ShieldCheck size={12} /> web3 unlocked</Badge> : <Badge tone="amber"><Lock size={12} /> web3 locked</Badge>}
+        </div>
+        <div className="mt-1 flex flex-col gap-1.5">
+          <div className="flex items-center justify-between text-[12px] text-muted"><span>Curriculum progress</span><span>{Math.round(pct * 100)}%</span></div>
+          <Progress value={pct} tone="bg-violet" />
+        </div>
+        <div className="pt-1">
+          <Button variant="primary" size="lg" icon={anyRead ? ArrowRight : Sparkles} onClick={onContinue}>{anyRead ? "Continue reading" : "Start reading"}</Button>
+        </div>
       </div>
-      <h1 className="max-w-[720px] text-[27px] leading-tight font-bold tracking-[-0.5px] text-chalk md:text-[32px]">
-        Become a pentester, red-teamer and bug hunter — one card at a time.
-      </h1>
-      <p className="max-w-[640px] text-[14.5px] leading-relaxed text-fg2">
-        A guided deck from web fundamentals to the bugs that actually pay: IDOR, broken access control and
-        business logic. Read a lesson, then drill it with spaced repetition. The final level — smart-contract
-        hacking — stays locked until you capture the flag.
-      </p>
-      <div className="flex flex-wrap gap-2 pt-1">
-        <Badge tone="neutral"><Layers size={12} /> {TRACKS.length} tracks</Badge>
-        <Badge tone="neutral"><BookOpen size={12} /> {totals.modules} lessons</Badge>
-        <Badge tone="neutral"><GraduationCap size={12} /> {totals.cards} cards</Badge>
-        <Badge tone="neutral"><Clock size={12} /> ~{Math.round(totals.minutes / 60)} h of material</Badge>
-        {unlocked ? <Badge tone="violet"><ShieldCheck size={12} /> Advanced track unlocked</Badge> : <Badge tone="amber"><Lock size={12} /> 1 track locked</Badge>}
+
+      <div className="flex flex-col gap-4">
+        {TRACKS.map((track, i) => {
+          const locked = track.id === LOCKED_TRACK_ID && !unlocked;
+          const done = partPagesRead(track, read);
+          const complete = isPartComplete(track, read);
+          const share = Math.round(100 / TRACKS.length);
+          return (
+            <div key={track.id} className="chalk flex flex-col gap-3 p-5 shadow-ui md:flex-row md:items-center md:gap-5">
+              <div className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl bg-violet/15 font-mono text-[15px] font-bold text-violet-soft">{i + 1}</div>
+              <div className="min-w-0 flex-1">
+                <div className="flex flex-wrap items-center gap-2">
+                  <h2 className="text-[17px] font-bold tracking-[-0.3px] text-chalk">{track.title}</h2>
+                  <Badge tone={locked ? "amber" : LEVEL_TONE[track.level]}>{locked ? "Locked" : track.level}</Badge>
+                  <span className="font-mono text-[11px] text-muted">· {share}%</span>
+                </div>
+                <p className="mt-1 max-w-[560px] text-[13px] leading-relaxed text-fg2">{track.tagline}</p>
+                {!locked && (
+                  <div className="mt-2.5 flex items-center gap-3">
+                    <Progress value={track.modules.length ? done / track.modules.length : 0} tone={complete ? "bg-green" : "bg-violet"} />
+                    <span className="shrink-0 font-mono text-[11px] text-muted">{done}/{track.modules.length} pages</span>
+                  </div>
+                )}
+              </div>
+              <div className="flex shrink-0 gap-2">
+                {locked ? (
+                  <Button variant="secondary" size="sm" icon={Lock} onClick={onLock}>Unlock</Button>
+                ) : (
+                  <>
+                    <Button variant={complete ? "secondary" : "primary"} size="sm" icon={BookOpen} onClick={() => onRead(track)}>{done > 0 ? (complete ? "Reread" : "Continue") : "Read"}</Button>
+                    <Button variant={complete ? "primary" : "ghost"} size="sm" icon={complete ? Sparkles : Lock} disabled={!complete} onClick={() => complete && onReview(track)}>Review</Button>
+                  </>
+                )}
+              </div>
+            </div>
+          );
+        })}
+      </div>
+      <p className="text-center text-[12px] text-muted">Review unlocks for a part once you've read all its pages — flashcards are for recall, not first contact.</p>
+    </div>
+  );
+}
+
+// ----------------------------------------------------------------- reader
+
+function Reader({ flow, cursor, read, unlocked, onGo, onHome, onReview, onLock }: {
+  flow: Page[]; cursor: number; read: Set<string>; unlocked: boolean;
+  onGo: (i: number) => void; onHome: () => void; onReview: (t: Track) => void; onLock: () => void;
+}) {
+  const [toc, setToc] = useState(false);
+  const pg = flow[cursor];
+  const complete = isPartComplete(pg.track, read);
+  const lastInPart = pg.pageInPart === pg.partPages - 1;
+  const nextLockedPart = cursor === flow.length - 1 && !unlocked && TRACKS.some((t) => t.id === LOCKED_TRACK_ID);
+
+  return (
+    <div className="flex min-h-0 flex-1">
+      <Toc flow={flow} cursor={cursor} read={read} unlocked={unlocked} open={toc} onClose={() => setToc(false)}
+        onGo={(i) => { onGo(i); setToc(false); }} onHome={onHome} onReview={onReview} onLock={onLock} />
+
+      <div className="flex min-w-0 flex-1 flex-col">
+        {/* reader top bar */}
+        <div className="flex items-center gap-2 border-b border-line bg-panel px-4 py-2.5">
+          <button onClick={() => setToc(true)} className="flex items-center gap-1.5 rounded-md px-2 py-1 text-[12.5px] text-fg2 hover:bg-elevated lg:hidden"><List size={15} /> Contents</button>
+          <div className="hidden items-center gap-2 text-[12px] text-muted lg:flex">
+            <Badge tone="violet">{pg.partIndex + 1}. {pg.track.title}</Badge>
+            <span>page {pg.pageInPart + 1} of {pg.partPages}</span>
+          </div>
+          <span className="ml-auto flex items-center gap-1 text-[11.5px] text-muted"><Clock size={12} /> {pg.module.minutes} min</span>
+        </div>
+
+        <div className="min-h-0 flex-1 overflow-y-auto">
+          <article className="mx-auto max-w-[760px] px-5 py-7 md:px-8 md:py-10">
+            <div className="mb-5 flex flex-col gap-2">
+              <span className="font-mono text-[11px] tracking-wide text-muted uppercase">{pg.track.title} · {pg.pageInPart + 1}/{pg.partPages}</span>
+              <h1 className="text-[25px] font-bold tracking-[-0.4px] text-chalk">{pg.module.title}</h1>
+              <Progress value={partPagesRead(pg.track, read) / pg.partPages} tone={complete ? "bg-green" : "bg-violet"} />
+            </div>
+            <div className="md text-[14.5px] leading-[1.75] text-fg"><Markdown text={pg.module.lesson} /></div>
+
+            {/* end-of-part review callout */}
+            {lastInPart && (
+              <div className={`mt-8 flex flex-col gap-2 rounded-2xl border p-5 ${complete ? "border-green/40 bg-green/[0.06]" : "border-line bg-panel/60"}`}>
+                <div className="flex items-center gap-2">
+                  {complete ? <Check size={16} className="text-green" /> : <Lock size={16} className="text-muted" />}
+                  <span className="text-[14px] font-semibold text-chalk">Part {pg.partIndex + 1} complete — review time</span>
+                </div>
+                <p className="text-[13px] leading-relaxed text-fg2">
+                  {complete
+                    ? "You've read every page in this part. Lock it in with active recall — the flashcards cover exactly what you just read."
+                    : "Read every page in this part to unlock its flashcards."}
+                </p>
+                <div className="pt-1">
+                  <Button variant="primary" icon={Sparkles} disabled={!complete} onClick={() => onReview(pg.track)}>Review Part {pg.partIndex + 1} · {pg.track.modules.reduce((n, m) => n + m.cards.length, 0)} cards</Button>
+                </div>
+              </div>
+            )}
+
+            {nextLockedPart && (
+              <button onClick={onLock} className="mt-8 flex w-full items-center gap-3 rounded-2xl border border-gold/40 bg-canvas/60 p-5 text-left transition hover:bg-chalk/[0.04]">
+                <Lock size={22} className="text-gold" />
+                <div>
+                  <p className="text-[14px] font-semibold text-chalk">The final part is locked</p>
+                  <p className="text-[12.5px] text-fg2">Solidity, blockchain & smart contracts — capture the flag to open it.</p>
+                </div>
+              </button>
+            )}
+          </article>
+        </div>
+
+        {/* footer nav */}
+        <div className="flex items-center gap-3 border-t border-line bg-panel px-4 py-3">
+          <Button variant="ghost" size="sm" icon={ArrowLeft} disabled={cursor === 0} onClick={() => onGo(cursor - 1)}>Prev</Button>
+          <span className="mx-auto font-mono text-[11.5px] text-muted">{cursor + 1} / {flow.length}</span>
+          <Button variant="primary" size="sm" onClick={() => (cursor === flow.length - 1 ? (nextLockedPart ? onLock() : onHome()) : onGo(cursor + 1))}>
+            {cursor === flow.length - 1 ? (nextLockedPart ? "Unlock final part" : "Finish") : "Next"} <ArrowRight size={14} />
+          </Button>
+        </div>
       </div>
     </div>
   );
 }
 
-function TrackSection({ track, locked, progress, onRead, onStudy, onLock }: {
-  track: Track; locked: boolean; progress: DeckProgress | undefined;
-  onRead: (m: Module) => void; onStudy: () => void; onLock: () => void;
+function Toc({ flow, cursor, read, unlocked, open, onClose, onGo, onHome, onReview, onLock }: {
+  flow: Page[]; cursor: number; read: Set<string>; unlocked: boolean; open: boolean;
+  onClose: () => void; onGo: (i: number) => void; onHome: () => void; onReview: (t: Track) => void; onLock: () => void;
 }) {
-  const ids = useMemo(() => toCards(track).map((c) => c.id), [track]);
-  const st = stats(ids, progress);
-  const pct = st.total ? st.mastered / st.total : 0;
   return (
-    <section className="flex flex-col gap-4">
-      <div className="flex flex-wrap items-end justify-between gap-3">
-        <div className="flex flex-col gap-1.5">
-          <div className="flex items-center gap-2">
-            <h2 className="text-[20px] font-bold tracking-[-0.3px] text-chalk">{track.title}</h2>
-            <Badge tone={locked ? "amber" : LEVEL_TONE[track.level]}>{locked ? "Locked" : track.level}</Badge>
-            {locked && <Lock size={15} className="text-gold" />}
-          </div>
-          <p className="max-w-[640px] text-[13.5px] leading-relaxed text-fg2">{track.tagline}</p>
+    <>
+      {open && <div className="fixed inset-0 z-30 bg-canvas/70 lg:hidden" onClick={onClose} />}
+      <aside className={`fixed inset-y-0 left-0 z-40 flex w-72 shrink-0 flex-col border-r border-line bg-panel transition-transform lg:static lg:translate-x-0 ${open ? "translate-x-0" : "-translate-x-full"}`}>
+        <div className="flex items-center gap-2 border-b border-line px-4 py-3">
+          <button onClick={onHome} className="flex items-center gap-1.5 text-[12.5px] font-medium text-fg2 hover:text-fg"><ArrowLeft size={14} /> Overview</button>
+          <button onClick={onClose} className="ml-auto rounded-md p-1 text-fg2 hover:bg-elevated lg:hidden"><X size={16} /></button>
         </div>
-        {!locked && (
-          <div className="flex flex-col items-end gap-1.5">
-            <Button variant="primary" size="sm" icon={Sparkles} onClick={onStudy}>Study track</Button>
-            <span className="text-[11.5px] text-muted">{st.mastered}/{st.total} mastered · {st.due} due</span>
-          </div>
-        )}
-      </div>
-      {!locked && <Progress value={pct} tone="bg-violet" />}
-
-      <div className={`relative grid gap-3 sm:grid-cols-2 lg:grid-cols-3 ${locked ? "" : ""}`}>
-        {track.modules.map((m, i) => (
-          <ModuleCard key={m.id} index={i + 1} module={m} locked={locked} progress={progress} onRead={() => onRead(m)} />
-        ))}
-        {locked && <LockOverlay onClick={onLock} />}
-      </div>
-    </section>
+        <div className="flex flex-col gap-4 overflow-y-auto px-3 py-4">
+          {TRACKS.map((track, partIndex) => {
+            const locked = track.id === LOCKED_TRACK_ID && !unlocked;
+            const complete = isPartComplete(track, read);
+            return (
+              <div key={track.id} className="flex flex-col gap-1">
+                <div className="flex items-center gap-1.5 px-2 pb-0.5">
+                  <span className="font-mono text-[10px] text-muted">PART {partIndex + 1}</span>
+                  <span className="truncate text-[12px] font-semibold text-chalk">{track.title}</span>
+                  {locked && <Lock size={11} className="ml-auto text-gold" />}
+                  {complete && !locked && <Check size={12} className="ml-auto text-green" />}
+                </div>
+                {locked ? (
+                  <button onClick={onLock} className="mx-1 flex items-center gap-2 rounded-lg px-2.5 py-1.5 text-left text-[12px] text-muted hover:bg-elevated">
+                    <Lock size={12} className="text-gold" /> Capture the flag to read
+                  </button>
+                ) : (
+                  <>
+                    {track.modules.map((m) => {
+                      const idx = flow.findIndex((p) => p.track.id === track.id && p.module.id === m.id);
+                      const active = idx === cursor;
+                      const r = isPageRead(read, track.id, m.id);
+                      return (
+                        <button key={m.id} onClick={() => onGo(idx)}
+                          className={`mx-1 flex items-center gap-2 rounded-lg px-2.5 py-1.5 text-left text-[12.5px] transition ${active ? "bg-violet/20 text-violet-soft" : "text-fg2 hover:bg-elevated hover:text-fg"}`}>
+                          {r ? <Check size={13} className="shrink-0 text-green" /> : <ChevronRight size={13} className="shrink-0 text-muted" />}
+                          <span className="truncate">{m.title}</span>
+                        </button>
+                      );
+                    })}
+                    <button onClick={() => complete && onReview(track)} disabled={!complete}
+                      className={`mx-1 mt-0.5 flex items-center gap-2 rounded-lg px-2.5 py-1.5 text-left text-[12px] font-medium transition ${complete ? "text-violet-soft hover:bg-elevated" : "cursor-not-allowed text-muted"}`}>
+                      {complete ? <Sparkles size={12} /> : <Lock size={12} />} Review flashcards
+                    </button>
+                  </>
+                )}
+              </div>
+            );
+          })}
+        </div>
+      </aside>
+    </>
   );
 }
 
-function ModuleCard({ index, module, locked, progress, onRead }: {
-  index: number; module: Module; locked: boolean; progress: DeckProgress | undefined; onRead: () => void;
-}) {
-  const ids = module.cards.map((_, i) => `${module.id}-${i + 1}`);
-  const mastered = ids.filter((id) => (progress?.[id]?.box ?? 0) >= 4).length;
-  return (
-    <button
-      onClick={onRead}
-      className="group chalk flex flex-col gap-3 p-4 text-left shadow-ui transition hover:border-chalk/90 hover:bg-chalk/[0.06]"
-    >
-      <div className="flex items-start justify-between gap-2">
-        <span className="font-mono text-[11px] text-muted">{String(index).padStart(2, "0")}</span>
-        {locked ? <Lock size={14} className="text-gold" /> : mastered === ids.length ? <Check size={14} className="text-green" /> : <ChevronRight size={14} className="text-muted transition group-hover:translate-x-0.5 group-hover:text-fg" />}
-      </div>
-      <div className={locked ? "locked-blur" : ""}>
-        <h3 className="text-[14.5px] font-semibold text-chalk">{module.title}</h3>
-        <p className="mt-1 line-clamp-2 text-[12px] leading-snug text-fg2">{firstLine(module.lesson)}</p>
-      </div>
-      <div className="mt-auto flex items-center gap-3 text-[11px] text-muted">
-        <span className="flex items-center gap-1"><Clock size={11} /> {module.minutes} min</span>
-        <span className="flex items-center gap-1"><Layers size={11} /> {module.cards.length} cards</span>
-        {!locked && mastered > 0 && <span className="text-green">{mastered}/{ids.length} mastered</span>}
-      </div>
-    </button>
-  );
-}
-
-function LockOverlay({ onClick }: { onClick: () => void }) {
-  return (
-    <button onClick={onClick} className="absolute inset-0 z-10 flex flex-col items-center justify-center gap-3 rounded-2xl" aria-label="Unlock this track">
-      <span className="flex h-16 w-16 items-center justify-center rounded-full border-[1.5px] border-gold/70 bg-canvas/60 shadow-ui-lg backdrop-blur-[2px] transition hover:scale-105">
-        <Lock size={28} className="text-gold" />
-      </span>
-      <span className="chalk bg-canvas/70 px-3 py-1.5 text-[12.5px] font-medium text-chalk backdrop-blur-[2px]">Capture the flag to unlock</span>
-    </button>
-  );
-}
-
-function LessonModal({ track, module, onClose, onStudy }: { track: Track; module: Module; onClose: () => void; onStudy: () => void }) {
-  return (
-    <Modal onClose={onClose} width="max-w-[760px]" label={module.title}>
-      <div className="flex items-center gap-2 border-b border-line px-5 py-3.5">
-        <Badge tone="violet">{track.title}</Badge>
-        <span className="truncate text-[13px] font-semibold text-chalk">{module.title}</span>
-        <span className="ml-auto flex items-center gap-1 text-[11.5px] text-muted"><Clock size={12} /> {module.minutes} min</span>
-        <button onClick={onClose} className="ml-1 rounded-md p-1 text-muted hover:bg-elevated hover:text-fg"><X size={16} /></button>
-      </div>
-      <div className="max-h-[66vh] overflow-y-auto px-5 py-5 md:px-7">
-        <div className="md text-[14px] leading-relaxed text-fg"><Markdown text={module.lesson} /></div>
-      </div>
-      <div className="flex items-center justify-between gap-3 border-t border-line px-5 py-3.5">
-        <span className="text-[12px] text-muted">{module.cards.length} flashcards drill this lesson</span>
-        <Button variant="primary" icon={Sparkles} onClick={onStudy}>Study these cards</Button>
-      </div>
-    </Modal>
-  );
-}
+// ------------------------------------------------------------------ vault
 
 function VaultModal({ onClose, onUnlocked }: { onClose: () => void; onUnlocked: () => void }) {
   const [value, setValue] = useState("");
   const [state, setState] = useState<"idle" | "wrong" | "ok">("idle");
   const [hint, setHint] = useState(0);
-
   useEffect(() => { dropConsoleClue(); }, []);
 
-  const submit = async (e: React.FormEvent) => {
+  const submit = useCallback(async (e: React.FormEvent) => {
     e.preventDefault();
-    if (await checkFlag(value)) {
-      setState("ok");
-      unlock(value);
-      setTimeout(onUnlocked, 900);
-    } else {
-      setState("wrong");
-    }
-  };
+    if (await checkFlag(value)) { setState("ok"); unlock(value); setTimeout(onUnlocked, 900); }
+    else setState("wrong");
+  }, [value, onUnlocked]);
 
   const hints = [
     "Recon first: open /robots.txt on this site. Crawlers are told to skip the vault — that's where to look.",
@@ -214,36 +302,27 @@ function VaultModal({ onClose, onUnlocked }: { onClose: () => void; onUnlocked: 
         <span className={`flex h-14 w-14 items-center justify-center rounded-full border-[1.5px] ${state === "ok" ? "border-green/70" : "border-gold/70"} bg-canvas shadow-ui`}>
           {state === "ok" ? <ShieldCheck size={26} className="text-green" /> : <Lock size={26} className="text-gold" />}
         </span>
-        <h2 className="text-[17px] font-bold tracking-[-0.3px] text-chalk">{state === "ok" ? "Flag accepted — welcome to the deep end." : "Advanced track locked"}</h2>
+        <h2 className="text-[17px] font-bold tracking-[-0.3px] text-chalk">{state === "ok" ? "Flag accepted — welcome to the deep end." : "Advanced part locked"}</h2>
         <p className="max-w-[380px] text-[13px] leading-relaxed text-fg2">
           {state === "ok"
-            ? "Solidity, blockchain & smart-contract hacking is now open. Study it when bug bounty is already paying."
-            : "Solidity, blockchain & smart contracts is the final level. It's earned: find the flag hidden in this app to open it."}
+            ? "Solidity, blockchain & smart-contract hacking is now open. Read it when bug bounty is already paying."
+            : "Solidity, blockchain & smart contracts is the final part. It's earned: find the flag hidden in this app to open it."}
         </p>
       </div>
       {state !== "ok" && (
         <form onSubmit={submit} className="flex flex-col gap-3 px-6 py-5">
           <div className="flex items-center gap-2 rounded-xl border border-line bg-canvas px-3 shadow-ui focus-within:border-violet">
             <span className="font-mono text-[13px] text-muted">{FLAG_PREFIX}</span>
-            <input
-              autoFocus
-              value={value.startsWith(FLAG_PREFIX) ? value : value}
-              onChange={(e) => { setValue(e.target.value); setState("idle"); }}
-              placeholder="paste the full flag"
-              className="h-11 flex-1 bg-transparent font-mono text-[13px] text-fg outline-none placeholder:text-muted"
-            />
+            <input autoFocus value={value} onChange={(e) => { setValue(e.target.value); setState("idle"); }}
+              placeholder="paste the full flag" className="h-11 flex-1 bg-transparent font-mono text-[13px] text-fg outline-none placeholder:text-muted" />
           </div>
           {state === "wrong" && <p className="text-[12.5px] text-red">Not the flag. Keep digging — or reveal a hint below.</p>}
           <Button type="submit" variant="primary" size="lg" icon={Terminal} disabled={!value.trim()}>Submit flag</Button>
-
           <div className="mt-1 rounded-xl border border-line bg-panel/60 p-3">
             <div className="flex items-center justify-between">
               <SectionLabel>Hints ({hint}/{hints.length})</SectionLabel>
-              {hint < hints.length ? (
-                <button type="button" onClick={() => setHint((h) => h + 1)} className="text-[12px] font-medium text-violet-soft hover:underline">Reveal next hint</button>
-              ) : (
-                <span className="text-[11.5px] text-muted">all hints shown</span>
-              )}
+              {hint < hints.length ? <button type="button" onClick={() => setHint((h) => h + 1)} className="text-[12px] font-medium text-violet-soft hover:underline">Reveal next hint</button>
+                : <span className="text-[11.5px] text-muted">all hints shown</span>}
             </div>
             <ol className="mt-2 flex list-decimal flex-col gap-1.5 pl-4 text-[12.5px] leading-snug text-fg2">
               {hints.slice(0, hint).map((h, i) => <li key={i}>{h}</li>)}
@@ -254,8 +333,3 @@ function VaultModal({ onClose, onUnlocked }: { onClose: () => void; onUnlocked: 
     </Modal>
   );
 }
-
-const firstLine = (md: string) => {
-  const line = md.replace(/\r/g, "").split("\n").map((l) => l.trim()).find((l) => l && !l.startsWith("#") && !l.startsWith("```"));
-  return (line || "").replace(/[*`_>#-]/g, "").slice(0, 120);
-};

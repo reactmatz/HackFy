@@ -1,4 +1,6 @@
-import { ArrowLeft, ArrowRight, Check, ChevronDown, ClipboardCopy, FileUp, Layers, NotebookPen, Pencil, RotateCcw, Shuffle, Sparkles, Target, Trash2, X } from "lucide-react";
+import { ArrowLeft, ArrowRight, Check, ChevronDown, ClipboardCopy, FileUp, Layers, Lock, NotebookPen, Pencil, RotateCcw, Shuffle, Sparkles, Target, Trash2, X } from "lucide-react";
+import { TRACKS } from "../content";
+import { reviewUnlocked } from "../lib/reading";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Badge, Button, Card, Markdown, Progress, SectionLabel } from "../components/ui";
 import { api, errorText } from "../lib/api";
@@ -147,6 +149,8 @@ function Library({ onOpen }: { onOpen: (d: Deck) => void }) {
             const mastered = seen.filter((s) => s.box >= MASTERED_BOX).length;
             const due = seen.filter((s) => new Date(s.due).getTime() <= Date.now()).length;
             const fresh = Math.max(0, d.cards - seen.length);
+            const track = d.id.startsWith("hackfy-") ? TRACKS.find((t) => `hackfy-${t.id}` === d.id) : undefined;
+            const gated = !!track && !reviewUnlocked(track);
             return (
               <Card key={d.id} className="flex flex-col gap-3 p-5">
                 <div className="flex items-start gap-3">
@@ -159,6 +163,7 @@ function Library({ onOpen }: { onOpen: (d: Deck) => void }) {
                   {due + fresh > 0 ? <Badge tone="amber">{due + fresh} waiting</Badge> : <Badge tone="green">All caught up</Badge>}
                 </div>
                 {d.description && <p className="text-[13px] leading-relaxed text-fg2">{d.description}</p>}
+                {gated && <p className="flex items-center gap-1.5 text-[11.5px] text-amber"><Lock size={11} /> Read this part in Curriculum to unlock review.</p>}
                 <div className="flex flex-wrap gap-1.5">
                   {d.tags.map((t) => (
                     <Badge key={t}>{t}</Badge>
@@ -173,14 +178,18 @@ function Library({ onOpen }: { onOpen: (d: Deck) => void }) {
                     <Button size="sm" variant="danger" onClick={() => void remove(d.id)}>
                       Delete deck
                     </Button>
-                  ) : (
+                  ) : !gated ? (
                     <button title="Delete deck" onClick={() => setConfirmDelete(d.id)} className="rounded-md p-1.5 text-muted hover:bg-elevated hover:text-red">
                       <Trash2 size={14} />
                     </button>
+                  ) : null}
+                  {gated ? (
+                    <Button size="sm" variant="ghost" icon={Lock} disabled title="Read this part in Curriculum first">Locked</Button>
+                  ) : (
+                    <Button size="sm" variant="primary" icon={ArrowRight} loading={busy === d.id} onClick={() => void open(d.id)}>
+                      Open
+                    </Button>
                   )}
-                  <Button size="sm" variant="primary" icon={ArrowRight} loading={busy === d.id} onClick={() => void open(d.id)}>
-                    Open
-                  </Button>
                 </div>
               </Card>
             );
