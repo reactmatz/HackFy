@@ -1,5 +1,5 @@
 import { ArrowLeft, ArrowRight, BookOpen, Check, ChevronRight, Clock, GraduationCap, Layers, List, Lock, ShieldCheck, Sparkles, Terminal, X } from "lucide-react";
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Badge, Button, Markdown, Modal, Progress, SectionLabel, type Tone } from "../components/ui";
 import { TRACKS, LOCKED_TRACK_ID, type Track } from "../content";
 import { deckIdFor, seedLockedTrack } from "../lib/curriculum";
@@ -12,8 +12,9 @@ const LEVEL_TONE: Record<Track["level"], Tone> = {
 };
 const CURSOR_KEY = "hackfy.cursor";
 
-/** Learn — the HackFy curriculum, read as documentation page by page. Flashcard review for each
-    20% part unlocks only once every page in that part has been read. The web3 part stays flag-locked. */
+/** Learn — the HackFy curriculum, read as documentation page by page. A page counts as read only when
+    you click **Next** at the end of it, which unlocks the following page. Flashcard review for each 20%
+    part unlocks once every page in that part has been read. The web3 part stays flag-locked. */
 export default function Learn({ onStudy }: { onStudy: (deckId: string) => void }) {
   const [unlocked, setUnlocked] = useState(isUnlocked());
   const [read, setRead] = useState<Set<string>>(() => getRead());
@@ -22,15 +23,28 @@ export default function Learn({ onStudy }: { onStudy: (deckId: string) => void }
   const [cursor, setCursor] = useState<number>(() => load<number>(CURSOR_KEY, -1));
   const [started, setStarted] = useState<boolean>(() => load<number>(CURSOR_KEY, -1) >= 0);
 
-  // Mark the current page as read when it is shown.
-  useEffect(() => {
-    if (cursor < 0 || !flow[cursor]) return;
-    const pg = flow[cursor];
-    if (!isPageRead(read, pg.track.id, pg.module.id)) setRead(markRead(pg.track.id, pg.module.id));
-    save(CURSOR_KEY, cursor);
-  }, [cursor, flow, read]);
+  // The furthest page you're allowed to open: the first page you haven't finished reading yet.
+  const allowedMax = useMemo(() => {
+    const i = flow.findIndex((p) => !isPageRead(read, p.track.id, p.module.id));
+    return i === -1 ? Math.max(0, flow.length - 1) : i;
+  }, [flow, read]);
 
-  const go = (i: number) => { setStarted(true); setCursor(Math.max(0, Math.min(flow.length - 1, i))); };
+  useEffect(() => { if (cursor >= 0) save(CURSOR_KEY, cursor); }, [cursor]);
+
+  // Navigation that cannot jump ahead of what you've unlocked (used by the table of contents & overview).
+  const go = useCallback((i: number) => {
+    setStarted(true);
+    setCursor(Math.max(0, Math.min(allowedMax, i)));
+  }, [allowedMax]);
+
+  // Clicking Next finishes the current page (marking it read) and moves forward — the only way to unlock the next page.
+  const onNext = useCallback(() => {
+    const pg = flow[cursor];
+    if (pg && !isPageRead(read, pg.track.id, pg.module.id)) setRead(markRead(pg.track.id, pg.module.id));
+    const next = Math.min(flow.length - 1, cursor + 1);
+    setStarted(true); setCursor(next);
+  }, [flow, cursor, read]);
+
   const openTrackStart = (track: Track) => {
     const i = flow.findIndex((p) => p.track.id === track.id);
     if (i >= 0) go(i);
@@ -40,16 +54,17 @@ export default function Learn({ onStudy }: { onStudy: (deckId: string) => void }
   if (!started || cursor < 0) {
     return (
       <>
-        <Overview read={read} unlocked={unlocked} onRead={openTrackStart} onReview={(t) => onStudy(deckIdFor(t))} onLock={() => setShowVault(true)}
-          onContinue={() => go(Math.max(0, load<number>(CURSOR_KEY, 0)))} />
+        <Overview flow={flow} read={read} unlocked={unlocked} allowedMax={allowedMax}
+          onRead={openTrackStart} onReview={(t) => onStudy(deckIdFor(t))} onLock={() => setShowVault(true)}
+          onContinue={() => go(load<number>(CURSOR_KEY, 0))} />
         {showVault && <VaultModal onClose={() => setShowVault(false)} onUnlocked={onUnlocked} />}
       </>
     );
   }
   return (
     <>
-      <Reader flow={flow} cursor={cursor} read={read} unlocked={unlocked}
-        onGo={go} onHome={() => { setStarted(false); setCursor(-1); save(CURSOR_KEY, -1); }}
+      <Reader flow={flow} cursor={cursor} read={read} unlocked={unlocked} allowedMax={allowedMax}
+        onGo={go} onNext={onNext} onHome={() => { setStarted(false); setCursor(-1); save(CURSOR_KEY, -1); }}
         onReview={(t) => onStudy(deckIdFor(t))} onLock={() => setShowVault(true)} />
       {showVault && <VaultModal onClose={() => setShowVault(false)} onUnlocked={onUnlocked} />}
     </>
@@ -58,8 +73,9 @@ export default function Learn({ onStudy }: { onStudy: (deckId: string) => void }
 
 // --------------------------------------------------------------- overview
 
-function Overview({ read, unlocked, onRead, onReview, onLock, onContinue }: {
-  read: Set<string>; unlocked: boolean; onRead: (t: Track) => void; onReview: (t: Track) => void; onLock: () => void; onContinue: () => void;
+function Overview({ flow, read, unlocked, allowedMax, onRead, onReview, onLock, onContinue }: {
+  flow: Page[]; read: Set<string>; unlocked: boolean; allowedMax: number;
+  onRead: (t: Track) => void; onReview: (t: Track) => void; onLock: () => void; onContinue: () => void;
 }) {
   const totals = useMemo(() => {
     let modules = 0, cards = 0, minutes = 0;
@@ -70,6 +86,7 @@ function Overview({ read, unlocked, onRead, onReview, onLock, onContinue }: {
   const anyRead = read.size > 0;
 
   return (
+    <div className="min-h-0 flex-1 overflow-y-auto">
     <div className="mx-auto flex max-w-[1060px] flex-col gap-8 px-4 py-9 md:px-10 md:py-12">
       <div className="chalk flex flex-col gap-4 p-6 shadow-ui md:p-8">
         <div className="flex items-center gap-2"><Terminal size={18} className="text-violet-soft" /><SectionLabel>The hacker path · documentation</SectionLabel></div>
@@ -78,8 +95,8 @@ function Overview({ read, unlocked, onRead, onReview, onLock, onContinue }: {
         </h1>
         <p className="max-w-[660px] text-[14.5px] leading-relaxed text-fg2">
           Five parts, from web fundamentals to the bugs that pay. Read each part page by page — this is your
-          study source. Finish a part and its flashcards open for active-recall review. The final part,
-          smart-contract hacking, stays locked until you capture the flag.
+          study source. A page unlocks the next only when you reach the end and hit Next. Finish a part and its
+          flashcards open for active-recall review. The final part, smart-contract hacking, stays locked until you capture the flag.
         </p>
         <div className="flex flex-wrap gap-2 pt-1">
           <Badge tone="neutral"><Layers size={12} /> 5 parts</Badge>
@@ -99,21 +116,23 @@ function Overview({ read, unlocked, onRead, onReview, onLock, onContinue }: {
 
       <div className="flex flex-col gap-4">
         {TRACKS.map((track, i) => {
-          const locked = track.id === LOCKED_TRACK_ID && !unlocked;
+          const flagLocked = track.id === LOCKED_TRACK_ID && !unlocked;
+          const firstIdx = flow.findIndex((p) => p.track.id === track.id);
+          const reachable = firstIdx >= 0 && firstIdx <= allowedMax;
           const done = partPagesRead(track, read);
           const complete = isPartComplete(track, read);
           const share = Math.round(100 / TRACKS.length);
           return (
-            <div key={track.id} className="chalk flex flex-col gap-3 p-5 shadow-ui md:flex-row md:items-center md:gap-5">
+            <div key={track.id} className={`chalk flex flex-col gap-3 p-5 shadow-ui md:flex-row md:items-center md:gap-5 ${!flagLocked && !reachable ? "opacity-60" : ""}`}>
               <div className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl bg-violet/15 font-mono text-[15px] font-bold text-violet-soft">{i + 1}</div>
               <div className="min-w-0 flex-1">
                 <div className="flex flex-wrap items-center gap-2">
                   <h2 className="text-[17px] font-bold tracking-[-0.3px] text-chalk">{track.title}</h2>
-                  <Badge tone={locked ? "amber" : LEVEL_TONE[track.level]}>{locked ? "Locked" : track.level}</Badge>
+                  <Badge tone={flagLocked ? "amber" : LEVEL_TONE[track.level]}>{flagLocked ? "Locked" : track.level}</Badge>
                   <span className="font-mono text-[11px] text-muted">· {share}%</span>
                 </div>
                 <p className="mt-1 max-w-[560px] text-[13px] leading-relaxed text-fg2">{track.tagline}</p>
-                {!locked && (
+                {!flagLocked && (
                   <div className="mt-2.5 flex items-center gap-3">
                     <Progress value={track.modules.length ? done / track.modules.length : 0} tone={complete ? "bg-green" : "bg-violet"} />
                     <span className="shrink-0 font-mono text-[11px] text-muted">{done}/{track.modules.length} pages</span>
@@ -121,8 +140,10 @@ function Overview({ read, unlocked, onRead, onReview, onLock, onContinue }: {
                 )}
               </div>
               <div className="flex shrink-0 gap-2">
-                {locked ? (
+                {flagLocked ? (
                   <Button variant="secondary" size="sm" icon={Lock} onClick={onLock}>Unlock</Button>
+                ) : !reachable ? (
+                  <Button variant="ghost" size="sm" icon={Lock} disabled title="Finish the previous part first">Locked</Button>
                 ) : (
                   <>
                     <Button variant={complete ? "secondary" : "primary"} size="sm" icon={BookOpen} onClick={() => onRead(track)}>{done > 0 ? (complete ? "Reread" : "Continue") : "Read"}</Button>
@@ -134,26 +155,32 @@ function Overview({ read, unlocked, onRead, onReview, onLock, onContinue }: {
           );
         })}
       </div>
-      <p className="text-center text-[12px] text-muted">Review unlocks for a part once you've read all its pages — flashcards are for recall, not first contact.</p>
+      <p className="text-center text-[12px] text-muted">Each page unlocks the next when you hit Next. Review opens once you've read every page in a part — flashcards are for recall, not first contact.</p>
+    </div>
     </div>
   );
 }
 
 // ----------------------------------------------------------------- reader
 
-function Reader({ flow, cursor, read, unlocked, onGo, onHome, onReview, onLock }: {
-  flow: Page[]; cursor: number; read: Set<string>; unlocked: boolean;
-  onGo: (i: number) => void; onHome: () => void; onReview: (t: Track) => void; onLock: () => void;
+function Reader({ flow, cursor, read, unlocked, allowedMax, onGo, onNext, onHome, onReview, onLock }: {
+  flow: Page[]; cursor: number; read: Set<string>; unlocked: boolean; allowedMax: number;
+  onGo: (i: number) => void; onNext: () => void; onHome: () => void; onReview: (t: Track) => void; onLock: () => void;
 }) {
   const [toc, setToc] = useState(false);
+  const scrollRef = useRef<HTMLDivElement>(null);
   const pg = flow[cursor];
   const complete = isPartComplete(pg.track, read);
   const lastInPart = pg.pageInPart === pg.partPages - 1;
-  const nextLockedPart = cursor === flow.length - 1 && !unlocked && TRACKS.some((t) => t.id === LOCKED_TRACK_ID);
+  const atEnd = cursor === flow.length - 1;
+  const nextLockedPart = atEnd && !unlocked && TRACKS.some((t) => t.id === LOCKED_TRACK_ID);
+
+  // Scroll the reading pane back to the top whenever the page changes.
+  useEffect(() => { scrollRef.current?.scrollTo({ top: 0, behavior: "auto" }); }, [cursor]);
 
   return (
     <div className="flex min-h-0 flex-1">
-      <Toc flow={flow} cursor={cursor} read={read} unlocked={unlocked} open={toc} onClose={() => setToc(false)}
+      <Toc flow={flow} cursor={cursor} read={read} unlocked={unlocked} allowedMax={allowedMax} open={toc} onClose={() => setToc(false)}
         onGo={(i) => { onGo(i); setToc(false); }} onHome={onHome} onReview={onReview} onLock={onLock} />
 
       <div className="flex min-w-0 flex-1 flex-col">
@@ -167,7 +194,7 @@ function Reader({ flow, cursor, read, unlocked, onGo, onHome, onReview, onLock }
           <span className="ml-auto flex items-center gap-1 text-[11.5px] text-muted"><Clock size={12} /> {pg.module.minutes} min</span>
         </div>
 
-        <div className="min-h-0 flex-1 overflow-y-auto">
+        <div ref={scrollRef} className="min-h-0 flex-1 overflow-y-auto">
           <article className="mx-auto max-w-[760px] px-5 py-7 md:px-8 md:py-10">
             <div className="mb-5 flex flex-col gap-2">
               <span className="font-mono text-[11px] tracking-wide text-muted uppercase">{pg.track.title} · {pg.pageInPart + 1}/{pg.partPages}</span>
@@ -181,12 +208,12 @@ function Reader({ flow, cursor, read, unlocked, onGo, onHome, onReview, onLock }
               <div className={`mt-8 flex flex-col gap-2 rounded-2xl border p-5 ${complete ? "border-green/40 bg-green/[0.06]" : "border-line bg-panel/60"}`}>
                 <div className="flex items-center gap-2">
                   {complete ? <Check size={16} className="text-green" /> : <Lock size={16} className="text-muted" />}
-                  <span className="text-[14px] font-semibold text-chalk">Part {pg.partIndex + 1} complete — review time</span>
+                  <span className="text-[14px] font-semibold text-chalk">Part {pg.partIndex + 1} — review time</span>
                 </div>
                 <p className="text-[13px] leading-relaxed text-fg2">
                   {complete
                     ? "You've read every page in this part. Lock it in with active recall — the flashcards cover exactly what you just read."
-                    : "Read every page in this part to unlock its flashcards."}
+                    : "Hit Next below to finish this page. Once every page in the part is read, its flashcards unlock."}
                 </p>
                 <div className="pt-1">
                   <Button variant="primary" icon={Sparkles} disabled={!complete} onClick={() => onReview(pg.track)}>Review Part {pg.partIndex + 1} · {pg.track.modules.reduce((n, m) => n + m.cards.length, 0)} cards</Button>
@@ -210,8 +237,8 @@ function Reader({ flow, cursor, read, unlocked, onGo, onHome, onReview, onLock }
         <div className="flex items-center gap-3 border-t border-line bg-panel px-4 py-3">
           <Button variant="ghost" size="sm" icon={ArrowLeft} disabled={cursor === 0} onClick={() => onGo(cursor - 1)}>Prev</Button>
           <span className="mx-auto font-mono text-[11.5px] text-muted">{cursor + 1} / {flow.length}</span>
-          <Button variant="primary" size="sm" onClick={() => (cursor === flow.length - 1 ? (nextLockedPart ? onLock() : onHome()) : onGo(cursor + 1))}>
-            {cursor === flow.length - 1 ? (nextLockedPart ? "Unlock final part" : "Finish") : "Next"} <ArrowRight size={14} />
+          <Button variant="primary" size="sm" onClick={() => (atEnd ? (nextLockedPart ? onLock() : onHome()) : onNext())}>
+            {atEnd ? (nextLockedPart ? "Unlock final part" : "Finish") : "Next"} <ArrowRight size={14} />
           </Button>
         </div>
       </div>
@@ -219,8 +246,8 @@ function Reader({ flow, cursor, read, unlocked, onGo, onHome, onReview, onLock }
   );
 }
 
-function Toc({ flow, cursor, read, unlocked, open, onClose, onGo, onHome, onReview, onLock }: {
-  flow: Page[]; cursor: number; read: Set<string>; unlocked: boolean; open: boolean;
+function Toc({ flow, cursor, read, unlocked, allowedMax, open, onClose, onGo, onHome, onReview, onLock }: {
+  flow: Page[]; cursor: number; read: Set<string>; unlocked: boolean; allowedMax: number; open: boolean;
   onClose: () => void; onGo: (i: number) => void; onHome: () => void; onReview: (t: Track) => void; onLock: () => void;
 }) {
   return (
@@ -233,17 +260,17 @@ function Toc({ flow, cursor, read, unlocked, open, onClose, onGo, onHome, onRevi
         </div>
         <div className="flex flex-col gap-4 overflow-y-auto px-3 py-4">
           {TRACKS.map((track, partIndex) => {
-            const locked = track.id === LOCKED_TRACK_ID && !unlocked;
+            const flagLocked = track.id === LOCKED_TRACK_ID && !unlocked;
             const complete = isPartComplete(track, read);
             return (
               <div key={track.id} className="flex flex-col gap-1">
                 <div className="flex items-center gap-1.5 px-2 pb-0.5">
                   <span className="font-mono text-[10px] text-muted">PART {partIndex + 1}</span>
                   <span className="truncate text-[12px] font-semibold text-chalk">{track.title}</span>
-                  {locked && <Lock size={11} className="ml-auto text-gold" />}
-                  {complete && !locked && <Check size={12} className="ml-auto text-green" />}
+                  {flagLocked && <Lock size={11} className="ml-auto text-gold" />}
+                  {complete && !flagLocked && <Check size={12} className="ml-auto text-green" />}
                 </div>
-                {locked ? (
+                {flagLocked ? (
                   <button onClick={onLock} className="mx-1 flex items-center gap-2 rounded-lg px-2.5 py-1.5 text-left text-[12px] text-muted hover:bg-elevated">
                     <Lock size={12} className="text-gold" /> Capture the flag to read
                   </button>
@@ -253,10 +280,11 @@ function Toc({ flow, cursor, read, unlocked, open, onClose, onGo, onHome, onRevi
                       const idx = flow.findIndex((p) => p.track.id === track.id && p.module.id === m.id);
                       const active = idx === cursor;
                       const r = isPageRead(read, track.id, m.id);
+                      const reachable = idx >= 0 && idx <= allowedMax;
                       return (
-                        <button key={m.id} onClick={() => onGo(idx)}
-                          className={`mx-1 flex items-center gap-2 rounded-lg px-2.5 py-1.5 text-left text-[12.5px] transition ${active ? "bg-violet/20 text-violet-soft" : "text-fg2 hover:bg-elevated hover:text-fg"}`}>
-                          {r ? <Check size={13} className="shrink-0 text-green" /> : <ChevronRight size={13} className="shrink-0 text-muted" />}
+                        <button key={m.id} onClick={() => reachable && onGo(idx)} disabled={!reachable}
+                          className={`mx-1 flex items-center gap-2 rounded-lg px-2.5 py-1.5 text-left text-[12.5px] transition ${active ? "bg-violet/20 text-violet-soft" : reachable ? "text-fg2 hover:bg-elevated hover:text-fg" : "cursor-not-allowed text-muted/70"}`}>
+                          {r ? <Check size={13} className="shrink-0 text-green" /> : reachable ? <ChevronRight size={13} className="shrink-0 text-muted" /> : <Lock size={12} className="shrink-0 text-muted/70" />}
                           <span className="truncate">{m.title}</span>
                         </button>
                       );

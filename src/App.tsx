@@ -59,7 +59,7 @@ export default function App() {
               <button onClick={() => setDrawer(true)} className="rounded-md p-1.5 text-fg2 hover:bg-elevated"><Menu size={16} /></button>
               <Wordmark height={18} />
             </header>
-            <div className="min-h-0 flex-1 overflow-y-auto">
+            <div className={tab === "learn" ? "flex min-h-0 flex-1" : "min-h-0 flex-1 overflow-y-auto"}>
               {tab === "dashboard" && <ProgressPage onGo={go} />}
               {tab === "learn" && <Learn onStudy={study} />}
               {tab === "ctf" && <Ctf />}
