@@ -8,8 +8,20 @@ import { aiContext, MASTERED_BOX, QUIZ_PROMPT, pick, review, shuffle, stats, whe
 type Header = (center?: React.ReactNode, right?: React.ReactNode) => React.ReactNode;
 
 /** Quiz — flashcard decks with spaced repetition: flip cards you grade yourself and multiple-choice cards the app grades. */
-export default function Quiz({ header, active }: { header: Header; active: boolean }) {
+export default function Quiz({ header, active, openDeckId, onOpened }: { header: Header; active: boolean; openDeckId?: string | null; onOpened?: () => void }) {
   const [deck, setDeck] = useState<Deck | null>(null);
+
+  // The Learn tab can ask us to open a specific deck (its "Study" buttons).
+  useEffect(() => {
+    if (!openDeckId) return;
+    let cancelled = false;
+    api.getQuiz(openDeckId).then(
+      (d) => { if (!cancelled) setDeck(d); onOpened?.(); },
+      () => onOpened?.(),
+    );
+    return () => { cancelled = true; };
+  }, [openDeckId, onOpened]);
+
   return deck ? (
     <DeckView deck={deck} onBack={() => setDeck(null)} header={header} active={active} />
   ) : (

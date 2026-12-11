@@ -1,72 +1,68 @@
-# MantisQuiz
+# HackFy
 
-Flashcards with spaced repetition. Import a quiz as JSON, study it with Leitner-box
-scheduling, take notes per card, and track what you've mastered — all in the browser,
-no account and no backend. Progress lives in `localStorage`.
+A hacker's study deck. Read short lessons and drill them with spaced repetition to go from web
+fundamentals to the bugs that actually pay — **IDOR, broken access control and business logic** —
+on the way to pentesting / red-teaming / bug bounty. Everything runs in the browser, no account,
+no backend; progress lives in `localStorage`.
 
-Lifted out of the quiz feature of the Junio.r desktop app and rebuilt as a standalone
-web app.
+Built on top of the MantisQuiz spaced-repetition engine, with a built-in curriculum and a
+capture-the-flag gate on the advanced track.
 
-## Features
+## What's inside
 
-- **Two card types** — flip cards (question → answer) and multiple-choice.
-- **Spaced repetition** — Leitner boxes 1–5; a right answer moves a card up and pushes
-  its next review further out (1 → 3 → 7 → 14 → 30 days), a wrong answer sends it back
-  to box 1 and due now. A card reaches "mastered" at box 4+.
-- **Study modes** — review what's due, run the whole deck, or drill only the cards you've
-  missed.
-- **Per-card notes** with a small Markdown renderer and syntax highlighting.
-- **Import / export** decks as plain JSON; re-importing a deck keeps the progress of cards
-  that kept their id.
-- **Markdown in cards** — code fences, tables, lists, inline code.
+### Learn — the built-in curriculum
+Five tracks, each a set of lessons with their own flashcards:
 
-Everything is stored locally in the browser (`mantis.decks`, `mantis.progress`,
-`mantis.notes`), so your decks and progress stay on your machine and never leave it.
+1. **Foundations** — HTTP, DNS/TCP/TLS, Linux & the shell, cookies/SOP/CORS, encoding & hashing.
+2. **Recon & Tooling** — programs & scope, subdomain/asset discovery, content & JS analysis, the proxy workflow (Caido / Burp).
+3. **Access Control & Logic** *(your focus)* — IDOR/BOLA, broken access control, business logic, XSS, and recognising SQLi & SSRF.
+4. **Auth, APIs & Chaining** — authentication flaws, JWT & tokens, REST & GraphQL, chaining bugs & writing reports.
+5. **Solidity, Blockchain & Smart Contracts** *(locked — the final level)* — EVM, Solidity security model, DeFi attack surface, Foundry & the audit workflow.
 
-## Quiz format
+Read a lesson, then hit **Study** to drill its cards with the same Leitner spaced repetition as any
+other deck. Each track is also a normal deck in the **Quiz** tab, with per-card notes and progress.
 
-A quiz is a JSON file:
+> The content is defensive, recognition-level security education for **authorized** testing and
+> learning. It teaches how to spot, prove and report classes of bugs and the fixes to recommend —
+> not a weaponized exploit cookbook.
 
-```json
-{
-  "title": "HTTP status codes",
-  "description": "The ones worth knowing by heart",
-  "tags": ["web", "http"],
-  "cards": [
-    { "type": "flip", "front": "What does 404 mean?", "back": "Not Found" },
-    {
-      "type": "choice",
-      "front": "Which status is 'Too Many Requests'?",
-      "options": ["429", "418", "409"],
-      "answer": 0,
-      "explanation": "429 is rate limiting."
-    }
-  ]
-}
-```
+### The vault (capture the flag)
+The advanced **Solidity / Blockchain / Smart Contracts** track is locked. You can see the module
+titles but the content is blurred behind a golden lock. Click the lock and a modal asks for a flag.
 
-- `type` is `flip` or `choice`; omit it and it's inferred (2+ `options` → choice).
-- A choice card needs 2–6 `options` and an `answer` (0-based index, the option text, or a
-  letter). A flip card needs a `back`.
-- `topic` and `explanation` are optional on any card.
+Finding it *is* the graduation exercise — it uses the skills the course teaches:
 
-See [`docs/quiz-format.md`](docs/quiz-format.md) for the full spec and
-[`docs/ai-quiz-instructions.md`](docs/ai-quiz-instructions.md) for a prompt that gets an AI
-to generate a well-formed deck.
+- **Recon** — the app's `robots.txt` points the way.
+- **The DevTools habit** — opening the vault drops the challenge into the browser console.
+- **Encoding** — the flag is base64 of itself written backwards.
+
+The flag's plaintext is **not** stored in the app — only its SHA-256 — so the only way in is to
+actually solve it. Progressive hints are available in the modal if you get stuck. Once captured, the
+track unlocks permanently in that browser.
+
+### Also kept from MantisQuiz
+- **Quiz** — import any deck as JSON, study with spaced repetition, per-card notes, **Copy for AI**.
+- **Roadmaps**, **Bookmarks**, **Notes** tabs.
+
+## Stack & design
+React 19, Vite, TypeScript, Tailwind CSS v4. "Chalk on a blackboard" theme: a flat dark-gray canvas
+with no depth, solid colors, a dark-purple accent, thin white chalk strokes on decorative cards, and
+real drop shadows on UI elements. No pure white or black.
 
 ## Development
-
 ```bash
 npm install
-npm run dev      # start Vite dev server
-npm run build    # type-check and build to dist/
-npm run preview  # serve the production build
+npm run dev      # dev server
+npm run build    # type-check + build to dist/
+npm run preview  # serve the build
 ```
 
-Stack: React 19, Vite 7, TypeScript, Tailwind CSS v4.
-
 ## Deploy
+The build is static. On Vercel, import the repo — it builds with `npm run build` / output `dist`.
 
-The build is fully static (`base: "./"` in `vite.config.ts`), so `dist/` can be served from
-any static host — Vercel, Netlify, or similar. On Vercel, import the repo and it builds with
-`npm run build` / output `dist` automatically.
+## Project layout
+- `src/content/` — the curriculum: one file per track (`foundations`, `recon`, `web1`, `web2`, `web3`), lessons + cards.
+- `src/lib/vault.ts` — the flag gate (hash check, console clue).
+- `src/lib/curriculum.ts` — seeds each track into the quiz engine as a deck.
+- `src/pages/Learn.tsx` — the curriculum view, lock/blur and the flag modal.
+- `src/pages/Quiz.tsx`, `src/lib/*` — the original spaced-repetition engine.

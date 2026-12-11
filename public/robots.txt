@@ -1,0 +1,8 @@
+User-agent: *
+Allow: /
+
+# HackFy vault challenge — you found the first door.
+# Crawlers are told to skip the vault; hunters open DevTools (F12) and read the console
+# the moment they click the golden lock. The ciphertext is waiting there.
+Disallow: /vault/
+# next stop: open the console, decode the base64, reverse it. HACKFY{...}

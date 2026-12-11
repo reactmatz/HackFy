@@ -142,7 +142,7 @@ export function when(at: number, now = Date.now()): string {
 
 // ------------------------------------------------------------------ prompt for any AI
 
-export const QUIZ_PROMPT = `Create a quiz deck as ONE JSON file for the Junio.r app (Quiz tab: flashcards with spaced repetition).
+export const QUIZ_PROMPT = `Create a quiz deck as ONE JSON file for HackFy (Quiz tab: flashcards with spaced repetition).
 
 Answer with a single valid JSON object only: no comments, no text before or after.
 
