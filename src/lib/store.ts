@@ -14,8 +14,10 @@ export type Bookmark = {
   image: string;
   site: string;
   savedAt: string;
-  kind?: "youtube" | "link";
+  kind?: "youtube" | "github" | "link";
   author?: string;
+  stars?: number;
+  lang?: string;
 };
 
 export type Note = { id: string; title: string; body: string; updatedAt: string };
@@ -140,7 +142,44 @@ export const progressOf = (r: Roadmap): number =>
  * Fetch a link's title + preview text client-side via Microlink's free metadata API
  * (no key, static-host friendly). Falls back to the bare hostname if it can't be reached.
  */
-export type LinkMeta = { title: string; description: string; image: string; site: string; kind?: "youtube" | "link"; author?: string };
+export type LinkMeta = { title: string; description: string; image: string; site: string; kind?: "youtube" | "github" | "link"; author?: string; stars?: number; lang?: string };
+
+const GH_RESERVED = new Set(["features", "about", "pricing", "sponsors", "marketplace", "topics", "collections", "trending", "explore", "settings", "notifications", "orgs", "users", "login", "join", "new", "organizations", "apps", "dashboard", "search", "watching", "stars"]);
+
+/** Pull {owner, repo} out of a github.com repository URL (ignoring profiles and feature pages). */
+export function parseGitHubRepo(url: string): { owner: string; repo: string } | null {
+  try {
+    const u = new URL(normalizeUrl(url));
+    if (u.hostname.replace(/^www\./, "").toLowerCase() !== "github.com") return null;
+    const seg = u.pathname.split("/").filter(Boolean);
+    if (seg.length < 2 || GH_RESERVED.has(seg[0].toLowerCase())) return null;
+    return { owner: seg[0], repo: seg[1].replace(/\.git$/, "") };
+  } catch {
+    return null;
+  }
+}
+
+/** GitHub repo: pull name, description, stars and language from the public API (CORS-enabled, no key). */
+async function fetchGitHubMeta(owner: string, repo: string): Promise<LinkMeta> {
+  const full = `${owner}/${repo}`;
+  try {
+    const res = await fetch(`https://api.github.com/repos/${owner}/${repo}`, { headers: { Accept: "application/vnd.github+json" } });
+    if (res.ok) {
+      const j = (await res.json()) as { full_name?: string; description?: string; stargazers_count?: number; language?: string; owner?: { avatar_url?: string } };
+      return {
+        title: j.full_name || full,
+        description: (j.description || "").trim(),
+        image: j.owner?.avatar_url || "",
+        site: "GitHub",
+        kind: "github",
+        author: owner,
+        stars: typeof j.stargazers_count === "number" ? j.stargazers_count : undefined,
+        lang: j.language || undefined,
+      };
+    }
+  } catch { /* offline / rate-limited — fall through to a minimal card */ }
+  return { title: full, description: "", image: "", site: "GitHub", kind: "github", author: owner };
+}
 
 /** Pull a YouTube video id out of any of its URL shapes (watch, youtu.be, shorts, embed, live). */
 export function parseYouTubeId(url: string): string | null {
@@ -178,6 +217,8 @@ async function fetchYouTubeMeta(id: string): Promise<LinkMeta> {
 export async function fetchLinkMeta(url: string): Promise<LinkMeta> {
   const ytId = parseYouTubeId(url);
   if (ytId) return fetchYouTubeMeta(ytId);
+  const gh = parseGitHubRepo(url);
+  if (gh) return fetchGitHubMeta(gh.owner, gh.repo);
   const site = safeHost(url);
   try {
     const res = await fetch(`https://api.microlink.io/?url=${encodeURIComponent(url)}`);
