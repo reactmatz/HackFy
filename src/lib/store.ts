@@ -14,6 +14,8 @@ export type Bookmark = {
   image: string;
   site: string;
   savedAt: string;
+  kind?: "youtube" | "link";
+  author?: string;
 };
 
 export type Note = { id: string; title: string; body: string; updatedAt: string };
@@ -138,7 +140,44 @@ export const progressOf = (r: Roadmap): number =>
  * Fetch a link's title + preview text client-side via Microlink's free metadata API
  * (no key, static-host friendly). Falls back to the bare hostname if it can't be reached.
  */
-export async function fetchLinkMeta(url: string): Promise<{ title: string; description: string; image: string; site: string }> {
+export type LinkMeta = { title: string; description: string; image: string; site: string; kind?: "youtube" | "link"; author?: string };
+
+/** Pull a YouTube video id out of any of its URL shapes (watch, youtu.be, shorts, embed, live). */
+export function parseYouTubeId(url: string): string | null {
+  try {
+    const u = new URL(normalizeUrl(url));
+    const host = u.hostname.replace(/^www\./, "").toLowerCase();
+    if (host === "youtu.be") return u.pathname.slice(1).split("/")[0] || null;
+    if (host === "youtube.com" || host === "m.youtube.com" || host === "music.youtube.com") {
+      if (u.pathname === "/watch") return u.searchParams.get("v");
+      const m = u.pathname.match(/^\/(shorts|embed|live|v)\/([^/?#]+)/);
+      if (m) return m[2];
+    }
+    return null;
+  } catch {
+    return null;
+  }
+}
+
+/** YouTube: thumbnail is built locally from the id (always works); title/channel via oEmbed, best-effort. */
+async function fetchYouTubeMeta(id: string): Promise<LinkMeta> {
+  const fallbackImg = `https://i.ytimg.com/vi/${id}/hqdefault.jpg`;
+  const watch = `https://www.youtube.com/watch?v=${id}`;
+  try {
+    const res = await fetch(`https://noembed.com/embed?url=${encodeURIComponent(watch)}`);
+    if (res.ok) {
+      const j = (await res.json()) as { title?: string; author_name?: string; thumbnail_url?: string; error?: string };
+      if (j && j.title && !j.error) {
+        return { title: j.title.trim(), description: j.author_name ? `by ${j.author_name}` : "", image: j.thumbnail_url || fallbackImg, site: "YouTube", kind: "youtube", author: j.author_name || "" };
+      }
+    }
+  } catch { /* offline / blocked — fall through to the local thumbnail */ }
+  return { title: "YouTube video", description: "", image: fallbackImg, site: "YouTube", kind: "youtube", author: "" };
+}
+
+export async function fetchLinkMeta(url: string): Promise<LinkMeta> {
+  const ytId = parseYouTubeId(url);
+  if (ytId) return fetchYouTubeMeta(ytId);
   const site = safeHost(url);
   try {
     const res = await fetch(`https://api.microlink.io/?url=${encodeURIComponent(url)}`);

@@ -1,4 +1,4 @@
-import { ExternalLink, Link2, Plus, Trash2 } from "lucide-react";
+import { ExternalLink, Link2, Play, Plus, Trash2 } from "lucide-react";
 import { useState } from "react";
 import { Button, Card } from "../components/ui";
 import { bookmarks, fetchLinkMeta, normalizeUrl, safeHost, uid, type Bookmark } from "../lib/store";
@@ -30,7 +30,7 @@ export default function Bookmarks() {
     const meta = await fetchLinkMeta(href);
     setLoading(false);
     persist([
-      { id: uid(), url: href, title: meta.title, description: meta.description, image: meta.image, site: meta.site || safeHost(href), savedAt: new Date().toISOString() },
+      { id: uid(), url: href, title: meta.title, description: meta.description, image: meta.image, site: meta.site || safeHost(href), savedAt: new Date().toISOString(), kind: meta.kind, author: meta.author },
       ...list,
     ]);
     setUrl("");
@@ -43,7 +43,7 @@ export default function Bookmarks() {
       <div className="flex flex-col gap-2">
         <h1 className="text-[26px] font-bold tracking-[-0.4px] text-fg">Bookmarks</h1>
         <p className="max-w-[560px] text-[14px] leading-relaxed text-fg2">
-          Paste a link to an article you want to keep. It's pulled in as a clickable card with its title and a short preview.
+          Paste a link to an article, a video tutorial or a lesson you want to keep. YouTube links pull in the thumbnail, title and channel.
         </p>
       </div>
 
@@ -55,7 +55,7 @@ export default function Bookmarks() {
               value={url}
               onChange={(e) => setUrl(e.target.value)}
               onKeyDown={(e) => e.key === "Enter" && add()}
-              placeholder="https://example.com/article"
+              placeholder="https://youtube.com/watch?v=…  or  https://example.com/article"
               className="h-full flex-1 bg-transparent text-[13.5px] text-fg outline-none placeholder:text-muted"
             />
           </div>
@@ -78,17 +78,25 @@ export default function Bookmarks() {
             <div key={b.id} className="group relative flex flex-col overflow-hidden rounded-xl border border-line bg-panel transition hover:border-violet/50">
               <a href={b.url} target="_blank" rel="noopener noreferrer" className="flex flex-1 flex-col">
                 {b.image ? (
-                  <div className="aspect-[16/8] w-full overflow-hidden bg-elevated">
+                  <div className={`relative w-full overflow-hidden bg-elevated ${b.kind === "youtube" ? "aspect-video" : "aspect-[16/8]"}`}>
                     <img src={b.image} alt="" loading="lazy" className="h-full w-full object-cover transition group-hover:scale-[1.03]" onError={(e) => (e.currentTarget.style.display = "none")} />
+                    {b.kind === "youtube" && (
+                      <span className="absolute inset-0 flex items-center justify-center">
+                        <span className="flex h-11 w-11 items-center justify-center rounded-full bg-canvas/70 backdrop-blur-sm transition group-hover:bg-violet/90">
+                          <Play size={18} className="ml-0.5 text-chalk" fill="currentColor" />
+                        </span>
+                      </span>
+                    )}
                   </div>
                 ) : null}
                 <div className="flex flex-1 flex-col gap-1.5 p-4">
                   <div className="flex items-center gap-1.5 text-[11.5px] text-muted">
-                    <span className="truncate">{b.site}</span>
+                    {b.kind === "youtube" && <Play size={11} className="shrink-0 text-red" fill="currentColor" />}
+                    <span className="truncate">{b.author || b.site}</span>
                     <ExternalLink size={11} className="shrink-0" />
                   </div>
                   <div className="line-clamp-2 font-semibold text-fg group-hover:text-violet-soft">{b.title}</div>
-                  {b.description && <div className="line-clamp-3 text-[12.5px] leading-relaxed text-fg2">{b.description}</div>}
+                  {b.kind !== "youtube" && b.description && <div className="line-clamp-3 text-[12.5px] leading-relaxed text-fg2">{b.description}</div>}
                 </div>
               </a>
               <button
