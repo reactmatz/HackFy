@@ -1,10 +1,10 @@
-import { ArrowLeft, ArrowRight, BookOpen, Check, ChevronRight, Clock, GraduationCap, Layers, List, Lock, ShieldCheck, Sparkles, Terminal, X } from "lucide-react";
+import { ArrowLeft, ArrowRight, BookOpen, Check, ChevronRight, Clock, GraduationCap, Layers, List, Lock, RotateCcw, ShieldCheck, Sparkles, Terminal, X } from "lucide-react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Badge, Button, Markdown, Modal, Progress, SectionLabel, type Tone } from "../components/ui";
 import { TRACKS, LOCKED_TRACK_ID, type Track } from "../content";
 import { deckIdFor, seedLockedTrack } from "../lib/curriculum";
 import { checkFlag, dropConsoleClue, FLAG_PREFIX, isUnlocked, unlock } from "../lib/vault";
-import { getRead, isPageRead, isPartComplete, markRead, overallPercent, partPagesRead, readingFlow, type Page } from "../lib/reading";
+import { getRead, isPageRead, isPartComplete, markRead, overallPercent, partPagesRead, readingFlow, resetRead, type Page } from "../lib/reading";
 import { load, save } from "../lib/kv";
 
 const LEVEL_TONE: Record<Track["level"], Tone> = {
@@ -49,6 +49,7 @@ export default function Learn({ onStudy }: { onStudy: (deckId: string) => void }
     const i = flow.findIndex((p) => p.track.id === track.id);
     if (i >= 0) go(i);
   };
+  const onReset = useCallback(() => { resetRead(); setRead(new Set()); setCursor(0); save(CURSOR_KEY, 0); }, []);
   const onUnlocked = async () => { await seedLockedTrack(); setUnlocked(true); setShowVault(false); };
 
   if (!started || cursor < 0) {
@@ -65,7 +66,7 @@ export default function Learn({ onStudy }: { onStudy: (deckId: string) => void }
     <>
       <Reader flow={flow} cursor={cursor} read={read} unlocked={unlocked} allowedMax={allowedMax}
         onGo={go} onNext={onNext} onHome={() => { setStarted(false); setCursor(-1); save(CURSOR_KEY, -1); }}
-        onReview={(t) => onStudy(deckIdFor(t))} onLock={() => setShowVault(true)} />
+        onReset={onReset} onReview={(t) => onStudy(deckIdFor(t))} onLock={() => setShowVault(true)} />
       {showVault && <VaultModal onClose={() => setShowVault(false)} onUnlocked={onUnlocked} />}
     </>
   );
@@ -163,9 +164,9 @@ function Overview({ flow, read, unlocked, allowedMax, onRead, onReview, onLock, 
 
 // ----------------------------------------------------------------- reader
 
-function Reader({ flow, cursor, read, unlocked, allowedMax, onGo, onNext, onHome, onReview, onLock }: {
+function Reader({ flow, cursor, read, unlocked, allowedMax, onGo, onNext, onHome, onReset, onReview, onLock }: {
   flow: Page[]; cursor: number; read: Set<string>; unlocked: boolean; allowedMax: number;
-  onGo: (i: number) => void; onNext: () => void; onHome: () => void; onReview: (t: Track) => void; onLock: () => void;
+  onGo: (i: number) => void; onNext: () => void; onHome: () => void; onReset: () => void; onReview: (t: Track) => void; onLock: () => void;
 }) {
   const [toc, setToc] = useState(false);
   const scrollRef = useRef<HTMLDivElement>(null);
@@ -181,7 +182,7 @@ function Reader({ flow, cursor, read, unlocked, allowedMax, onGo, onNext, onHome
   return (
     <div className="flex min-h-0 flex-1">
       <Toc flow={flow} cursor={cursor} read={read} unlocked={unlocked} allowedMax={allowedMax} open={toc} onClose={() => setToc(false)}
-        onGo={(i) => { onGo(i); setToc(false); }} onHome={onHome} onReview={onReview} onLock={onLock} />
+        onGo={(i) => { onGo(i); setToc(false); }} onHome={onHome} onReset={onReset} onReview={onReview} onLock={onLock} />
 
       <div className="flex min-w-0 flex-1 flex-col">
         {/* reader top bar */}
@@ -246,17 +247,26 @@ function Reader({ flow, cursor, read, unlocked, allowedMax, onGo, onNext, onHome
   );
 }
 
-function Toc({ flow, cursor, read, unlocked, allowedMax, open, onClose, onGo, onHome, onReview, onLock }: {
+function Toc({ flow, cursor, read, unlocked, allowedMax, open, onClose, onGo, onHome, onReset, onReview, onLock }: {
   flow: Page[]; cursor: number; read: Set<string>; unlocked: boolean; allowedMax: number; open: boolean;
-  onClose: () => void; onGo: (i: number) => void; onHome: () => void; onReview: (t: Track) => void; onLock: () => void;
+  onClose: () => void; onGo: (i: number) => void; onHome: () => void; onReset: () => void; onReview: (t: Track) => void; onLock: () => void;
 }) {
+  const [confirmReset, setConfirmReset] = useState(false);
   return (
     <>
       {open && <div className="fixed inset-0 z-30 bg-canvas/70 lg:hidden" onClick={onClose} />}
       <aside className={`fixed inset-y-0 left-0 z-40 flex w-72 shrink-0 flex-col border-r border-line bg-panel transition-transform lg:static lg:translate-x-0 ${open ? "translate-x-0" : "-translate-x-full"}`}>
         <div className="flex items-center gap-2 border-b border-line px-4 py-3">
           <button onClick={onHome} className="flex items-center gap-1.5 text-[12.5px] font-medium text-fg2 hover:text-fg"><ArrowLeft size={14} /> Overview</button>
-          <button onClick={onClose} className="ml-auto rounded-md p-1 text-fg2 hover:bg-elevated lg:hidden"><X size={16} /></button>
+          {confirmReset ? (
+            <div className="ml-auto flex items-center gap-1">
+              <button onClick={() => { onReset(); setConfirmReset(false); }} className="rounded-md bg-red/15 px-2 py-1 text-[11.5px] font-medium text-red hover:bg-red/25">Reset all</button>
+              <button onClick={() => setConfirmReset(false)} className="rounded-md px-1.5 py-1 text-[11.5px] text-muted hover:bg-elevated">Cancel</button>
+            </div>
+          ) : (
+            <button onClick={() => setConfirmReset(true)} title="Reset reading progress" className="ml-auto rounded-md p-1 text-muted hover:bg-elevated hover:text-fg2"><RotateCcw size={14} /></button>
+          )}
+          <button onClick={onClose} className="rounded-md p-1 text-fg2 hover:bg-elevated lg:hidden"><X size={16} /></button>
         </div>
         <div className="flex flex-col gap-4 overflow-y-auto px-3 py-4">
           {TRACKS.map((track, partIndex) => {

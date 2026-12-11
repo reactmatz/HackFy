@@ -9,6 +9,11 @@ const READ_KEY = "hackfy.read.v1";
 
 export const pageKey = (trackId: string, moduleId: string) => `${trackId}/${moduleId}`;
 
+/** Clear all read progress — re-locks every page past the first and every part's flashcards. */
+export function resetRead(): void {
+  save(READ_KEY, []);
+}
+
 export function getRead(): Set<string> {
   return new Set(load<string[]>(READ_KEY, []));
 }
