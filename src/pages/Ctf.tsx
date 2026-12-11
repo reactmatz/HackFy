@@ -1,4 +1,4 @@
-import { ArrowLeft, Check, ChevronRight, Clock, Eye, EyeOff, Flag, FlaskConical, Lightbulb, Play, Send, Shield, Terminal, Trophy } from "lucide-react";
+import { ArrowLeft, Check, ChevronDown, ChevronRight, Clock, Eye, EyeOff, Flag, FlaskConical, HelpCircle, Lightbulb, Play, Send, Shield, Terminal, Trophy } from "lucide-react";
 import { useRef, useState } from "react";
 import { Badge, Button, Markdown, SectionLabel, type Tone } from "../components/ui";
 import type { Lab, Level } from "../ctf/types";
@@ -65,6 +65,7 @@ function LabView({ lab, onBack }: { lab: Lab; onBack: () => void }) {
   const changeMode = (m: "blackbox" | "whitebox") => { setMode(lab.id, m); refresh(); };
   const solvedCount = lab.flags.filter((f) => p.solved[f.id]).length;
   const cleared = solvedCount === lab.flags.length;
+  const [pane, setPane] = useState<"brief" | "console">("brief");
 
   return (
     <div className="flex min-h-0 flex-1 flex-col">
@@ -86,8 +87,15 @@ function LabView({ lab, onBack }: { lab: Lab; onBack: () => void }) {
         </div>
       </div>
 
+      {/* mobile-only pane switch */}
+      <div className="flex gap-0.5 border-b border-line bg-panel p-1 lg:hidden">
+        {([["brief", "Briefing"], ["console", "Console"]] as const).map(([k, label]) => (
+          <button key={k} onClick={() => setPane(k)} className={`flex-1 rounded-md py-1.5 text-[12.5px] font-medium transition ${pane === k ? "bg-violet text-fg shadow-ui" : "text-fg2"}`}>{label}</button>
+        ))}
+      </div>
+
       <div className="grid min-h-0 flex-1 gap-0 lg:grid-cols-[minmax(0,1fr)_minmax(0,1.1fr)]">
-        <div className="flex flex-col gap-5 overflow-y-auto border-line p-5 lg:border-r lg:p-6">
+        <div className={`${pane === "console" ? "hidden" : "flex"} flex-col gap-5 overflow-y-auto border-line p-5 lg:flex lg:border-r lg:p-6`}>
           <section className="md text-[14px] leading-relaxed text-fg"><Markdown text={lab.briefing} /></section>
           {mode === "whitebox" && (
             <div className="chalk-soft flex flex-col gap-2 p-4">
@@ -102,7 +110,7 @@ function LabView({ lab, onBack }: { lab: Lab; onBack: () => void }) {
           </div>
           {solvedCount > 0 && <WriteupBox lab={lab} />}
         </div>
-        <Console lab={lab} />
+        <Console lab={lab} className={`${pane === "brief" ? "hidden" : "flex"} lg:flex`} />
       </div>
     </div>
   );
@@ -162,7 +170,30 @@ function WriteupBox({ lab }: { lab: Lab }) {
 
 interface HistItem { method: string; url: string; status: number; ms: number; }
 
-function Console({ lab }: { lab: Lab }) {
+function ConsoleHelp() {
+  const [open, setOpen] = useState(() => { try { return localStorage.getItem("mantis.ctf.help") !== "0"; } catch { return true; } });
+  const toggle = () => { setOpen((o) => { const n = !o; try { localStorage.setItem("mantis.ctf.help", n ? "1" : "0"); } catch { /* ignore */ } return n; }); };
+  return (
+    <div className="border-b border-line bg-panel/60">
+      <button onClick={toggle} className="flex w-full items-center gap-2 px-4 py-2 text-left text-[12px] font-medium text-fg2 hover:text-fg">
+        <HelpCircle size={13} className="text-violet-soft" />
+        How the console works
+        <ChevronDown size={14} className={`ml-auto transition-transform ${open ? "rotate-180" : ""}`} />
+      </button>
+      {open && (
+        <ol className="flex list-decimal flex-col gap-1.5 px-4 pb-3 pl-8 text-[12px] leading-relaxed text-fg2 marker:text-muted">
+          <li>Pick a <b className="text-chalk">method</b> + <b className="text-chalk">path</b>, fill headers/body, hit <b className="text-chalk">Send</b>. Tap an <b className="text-chalk">endpoint chip</b> to load one.</li>
+          <li>Log in: tap <b className="text-chalk">Prefill login</b> → <b className="text-chalk">Send</b>. The response returns a <code className="text-violet-soft">token</code>.</li>
+          <li>Tap <b className="text-chalk">Attach token</b> — it adds <code className="text-violet-soft">Authorization: Bearer …</code> to every request.</li>
+          <li>Now poke the other endpoints. A flag appears in the response body only when an exploit actually lands.</li>
+          <li>Copy the <code className="text-gold">HACKFY{"{…}"}</code> and submit it under its flag. Stuck? <b className="text-amber">Reveal a hint</b> — they build from a nudge to the exact steps.</li>
+        </ol>
+      )}
+    </div>
+  );
+}
+
+function Console({ lab, className = "" }: { lab: Lab; className?: string }) {
   const [method, setMethod] = useState("GET");
   const [url, setUrl] = useState(lab.surface[0]?.split(" ")[1] || "/");
   const [headers, setHeaders] = useState("Content-Type: application/json");
@@ -196,16 +227,17 @@ function Console({ lab }: { lab: Lab }) {
   const statusTone = res ? (res.status < 300 ? "text-green" : res.status < 400 ? "text-amber" : "text-red") : "";
 
   return (
-    <div className="flex min-h-0 flex-col overflow-y-auto bg-canvas">
+    <div className={`min-h-0 flex-col overflow-y-auto bg-canvas ${className}`}>
       <div className="flex items-center gap-2 border-b border-line px-4 py-2.5">
         <Terminal size={15} className="text-violet-soft" />
         <span className="text-[12.5px] font-semibold text-chalk">Request console</span>
-        <span className="text-[11px] text-muted">— {lab.company}</span>
+        <span className="hidden text-[11px] text-muted sm:inline">— {lab.company}</span>
         <div className="ml-auto flex gap-1.5">
           <Button size="sm" variant="ghost" icon={Play} onClick={prefillLogin}>Prefill login</Button>
           <Button size="sm" variant="ghost" onClick={attachToken} disabled={!tokenRef.current}>Attach token</Button>
         </div>
       </div>
+      <ConsoleHelp />
 
       <div className="flex flex-col gap-3 p-4">
         <div className="flex flex-col gap-1.5">
