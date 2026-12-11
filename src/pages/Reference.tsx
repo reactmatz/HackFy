@@ -1,26 +1,78 @@
-import { BookMarked, Calculator, Check, ListChecks, Search } from "lucide-react";
+import { BookMarked, Bug, Calculator, Check, ChevronDown, ListChecks, Search } from "lucide-react";
 import { useMemo, useState } from "react";
-import { Badge, Progress, SectionLabel, type Tone } from "../components/ui";
+import { Badge, Markdown, Progress, SectionLabel, type Tone } from "../components/ui";
 import { CHECKLISTS, GLOSSARY } from "../data/reference";
+import { TECHNIQUES, TECH_CATEGORIES, type Severity } from "../data/techniques";
 import { load, save, markActivity } from "../lib/kv";
 
-type Sub = "checklists" | "glossary" | "cvss";
+type Sub = "techniques" | "checklists" | "glossary" | "cvss";
 
 export default function Reference() {
-  const [sub, setSub] = useState<Sub>("checklists");
+  const [sub, setSub] = useState<Sub>("techniques");
   return (
     <div className="mx-auto flex max-w-[1000px] flex-col gap-6 px-4 py-9 md:px-10 md:py-12">
       <div className="flex flex-wrap items-center gap-3">
         <h1 className="text-[24px] font-bold tracking-[-0.4px] text-chalk">Reference</h1>
         <div className="ml-auto inline-flex gap-0.5 rounded-lg bg-elevated p-[3px]">
-          {([["checklists", "Checklists", ListChecks], ["glossary", "Glossary", BookMarked], ["cvss", "CVSS", Calculator]] as const).map(([id, label, Icon]) => (
+          {([["techniques", "Techniques", Bug], ["checklists", "Checklists", ListChecks], ["glossary", "Glossary", BookMarked], ["cvss", "CVSS", Calculator]] as const).map(([id, label, Icon]) => (
             <button key={id} onClick={() => setSub(id)} className={`flex items-center gap-1.5 rounded-md px-3 py-1.5 text-[12.5px] font-medium transition ${sub === id ? "bg-violet text-fg shadow-ui" : "text-fg2 hover:text-fg"}`}><Icon size={14} />{label}</button>
           ))}
         </div>
       </div>
+      {sub === "techniques" && <Techniques />}
       {sub === "checklists" && <Checklists />}
       {sub === "glossary" && <Glossary />}
       {sub === "cvss" && <Cvss />}
+    </div>
+  );
+}
+
+const SEV_TONE: Record<Severity, Tone> = { Low: "neutral", Medium: "amber", High: "red", Critical: "red", Varies: "violet" };
+
+function Techniques() {
+  const [q, setQ] = useState("");
+  const [cat, setCat] = useState<string>("All");
+  const [open, setOpen] = useState<string | null>(null);
+  const b = q.toLowerCase();
+  const list = TECHNIQUES.filter((t) =>
+    (cat === "All" || t.category === cat) &&
+    (!b || `${t.title} ${t.category} ${t.tags.join(" ")} ${t.body}`.toLowerCase().includes(b)),
+  );
+  return (
+    <div className="flex flex-col gap-4">
+      <p className="text-[13px] leading-relaxed text-fg2">Field playbooks by bug class — what it is, where to look, how to prove it with the minimum, and the fix. Recognition and remediation, not weaponized payloads.</p>
+      <div className="flex flex-wrap items-center gap-2">
+        <label className="flex w-full items-center gap-2 rounded-lg border border-line bg-panel px-3 py-2 sm:w-64"><Search size={14} className="text-muted" />
+          <input value={q} onChange={(e) => setQ(e.target.value)} placeholder="Search techniques…" className="w-full bg-transparent text-[13px] outline-none placeholder:text-muted" /></label>
+        <div className="flex flex-wrap gap-1">
+          {["All", ...TECH_CATEGORIES].map((c) => (
+            <button key={c} onClick={() => setCat(c)} className={`rounded-md border px-2.5 py-1 text-[11.5px] font-medium transition ${cat === c ? "border-violet bg-violet/15 text-violet-soft" : "border-line text-fg2 hover:text-fg"}`}>{c}</button>
+          ))}
+        </div>
+        <span className="ml-auto text-[11.5px] text-muted">{list.length} techniques</span>
+      </div>
+      <div className="flex flex-col gap-2.5">
+        {list.map((t) => {
+          const isOpen = open === t.id;
+          return (
+            <div key={t.id} className="chalk-soft overflow-hidden">
+              <button onClick={() => setOpen(isOpen ? null : t.id)} className="flex w-full items-center gap-2.5 p-4 text-left hover:bg-elevated/40">
+                <Bug size={15} className="shrink-0 text-violet-soft" />
+                <span className="text-[14px] font-semibold text-chalk">{t.title}</span>
+                <Badge tone={SEV_TONE[t.severity]}>{t.severity}</Badge>
+                <span className="hidden text-[11px] text-muted sm:inline">{t.category}</span>
+                <ChevronDown size={16} className={`ml-auto shrink-0 text-muted transition-transform ${isOpen ? "rotate-180" : ""}`} />
+              </button>
+              {isOpen && (
+                <div className="border-t border-line px-4 pt-3 pb-4">
+                  <div className="md text-[13.5px] leading-[1.7] text-fg2"><Markdown text={t.body} /></div>
+                  <div className="mt-3 flex flex-wrap gap-1">{t.tags.map((tg) => <Badge key={tg}>{tg}</Badge>)}</div>
+                </div>
+              )}
+            </div>
+          );
+        })}
+      </div>
     </div>
   );
 }
